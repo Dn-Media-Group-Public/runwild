@@ -1,0 +1,89 @@
+# Python-REPL agent: API reference
+
+See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
+[Architecture](../architecture/python-repl-agent.md) · [Human UX](../architecture/human-ux.md)
+
+## Python API in the container (`runner/runwild.py`)
+
+The default preamble imports `human`, `softtimeout`, `clear`. The model learns what they do from
+their names and `help(...)`.
+
+| Name | Meaning |
+|---|---|
+| `await human.ask(prompt) -> str` | Show `prompt` to the human and wait for the answer. Does not count towards the soft timeout. `HumanInterrupt` is raised inside the call if the human interrupts. |
+| `human.tell(text)` | Show `text` to the human. Returns immediately; awaiting the result is optional. |
+| `clear()` | Start the visible transcript afresh (preamble copy + this cell). Takes effect when the cell ends. Variables, imports and the execution counter are kept. |
+| `softtimeout(seconds)` / `softtimeout(None)` | Seconds a cell may run before IPython's debugger (`ipdb> `) opens; `None` turns it off. Lasts until called again. Default from `config.json` (120). |
+| `HumanInterrupt` | Exception; `str(exc)` is the human's message. Distinct from `BdbQuit` (`q` in the debugger). |
+
+At the `ipdb> ` prompt the model's reply is sent to the debugger instead of being executed:
+`c` continues (timer re-arms), `q` aborts the cell (`BdbQuit`; for an async cell `CancelledError`).
+
+## JSON-RPC 2.0 (host ↔ runner)
+
+Transport: TCP, one JSON object per line, runner port 7777 on the container's IP. The first message
+must be `{"method": "auth", "params": {"token": "…"}}` (request, answered `true`); anything else
+closes the connection.
+
+host → runner
+
+| Method | Params | Notes |
+|---|---|---|
+| `execute` | `code` | One cell. Answered by `output…` then `done`, or `debug_prompt`. |
+| `interrupt` | `kind`, `message` | Raise `HumanInterrupt(message)` now (in the cell, an `ask`, or the pdb read). `kind` is informational; deferral is the host's decision. |
+| `debug_input` | `line` | One line for the debugger, in answer to `debug_prompt`. |
+| *(response)* | `id`, `result` | Answer to a runner `ask` request. |
+
+runner → host
+
+| Method | Params | Notes |
+|---|---|---|
+| `output` | `stream` (`stdout`/`stderr`/`result`), `text` | Notification. `result` is `Out[n]: repr`. |
+| `done` | `n`, `ok` | The cell with execution count `n` finished. |
+| `debug_prompt` | `text`, `prompt` | Soft timeout: the debugger waits. `text` is the debugger output since the last prompt; `prompt` is `ipdb> `. |
+| `tell` | `text` | |
+| `ask` | `prompt` | **Request** (has `id`); several may be outstanding. |
+| `cancel_ask` | `id` | The `ask` was interrupted. |
+| `clear` | – | `clear()` was called in this cell. |
+
+If the connection drops the runner exits. A dead runner is restarted by the host.
+
+## Command line
+
+```
+runwild [--web] [--port N] [--workspace DIR] [--network restricted|unrestricted|none]
+        [--gvisor auto|on|off] [--nfs auto|on|off] [--config FILE]
+```
+
+`--network`, `--gvisor`, `--nfs` and the workspace are fixed per session; `config.json` only holds
+their defaults (`defaults.*`).
+
+## `~/.runwild/config.json`
+
+Typed definition and JSON Schema: `host/config.py` (`Config.schema()`). `llm.model` is required
+(no default). Main sections:
+
+| Key | Contents |
+|---|---|
+| `llm` | `base_url`, `model`, `auth` (`mode`: `api_key` / `client_credentials` / `dcr`, `api_key`, `issuer`, `token_url`, `client_id`, `client_secret`, `scope`) |
+| `softtimeout` | default soft-timeout seconds (0 = off) |
+| `preamble` | list of Python cells run before the first LLM round |
+| `compaction` | `high_tokens` (H), `low_tokens` (L), `idle_high_tokens`, `idle_seconds`, `h`, `floor`, `head_fraction`, `chars_per_token` |
+| `summarizer` | `hard_limit_tokens`, `chunk_tokens`, `prompt` |
+| `retry` | `max_attempts`, `base_delay`, `max_delay` |
+| `defaults` | per-session defaults: `network`, `gvisor`, `nfs`, `base_image`, bandwidth, ports, `memory`, `cpus`, `pids` |
+
+`~/.runwild/tokens.json` (0600): access/refresh tokens and the DCR registration, shared between
+instances. `~/.runwild/sessions/*/history.jsonl`: raw history (audit; not for resume). Set
+`RUNWILD_HOME` to relocate the directory.
+
+## Web UI HTTP API (`host/ui_web.py`)
+
+All requests need the start-up token (`?token=…` once, then a cookie).
+
+| Route | |
+|---|---|
+| `GET /ws` | WebSocket. First message `{"ev": "snapshot", items, status}`, then `item`, `append`, `status`, `error` events. Commands: `answer`, `pause`, `resume`, `interrupt`, `begin_python`, `run_python`, `end_python`, `choose`, `interrupt_cell`, `exit`. |
+| `GET/POST /api/settings` | JSON Schema + uiSchema + data / apply an edit (422 on validation errors). |
+| `GET /api/models` | Model ids from the endpoint's `/models`. |
+| `POST /api/check_complete` | IPython's input completeness check for Python mode. |

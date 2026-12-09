@@ -1,0 +1,6 @@
+.venv
+.git
+web/node_modules
+__pycache__
+docs
+tests

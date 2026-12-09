@@ -1,0 +1,73 @@
+# Human UX: `Chat` and the two front-ends
+
+See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
+[Architecture](python-repl-agent.md) · [API reference](../api/python-repl-agent.md)
+
+`runwild` (terminal, default) or `runwild --web` (FastAPI + React). One UI per run.
+
+## `Chat` (`host/chat.py`)
+
+A single object in the host process; both UIs drive it with plain calls, there is no UI protocol.
+
+* out: `events()` (async iterator from now on), `listen(fn)` (sync callbacks; take `snapshot()`
+  and `listen()` in the same step to miss or repeat nothing), `snapshot()`.
+* in: `answer`, `pause`, `resume`, `interrupt(kind, message)`, `begin_python(immediate)`,
+  `run_python(code)`, `end_python`, `choose('retry'|'exit')`, `update_settings`, `exit`.
+* `items` is the raw, full, append-only history pane (cells, `tell`, `ask`+answer, notices,
+  `clear()` bars). With no UI attached `tell`s accumulate and asks wait.
+* After a compaction event each affected cell item gets `lines: [{stream, text, kept}]`; UIs grey
+  the lines the model no longer sees. Everything above the last bar is grey too.
+
+## Layout (both UIs)
+
+Sidebar: state (`LLM`, `Python`, `pdb`, `human`; labels `retrying`, `compacting`,
+`kernel restarting`; elapsed timer), usage in tokens (last call input/cached/output, totals,
+context against `H` with a bar, compactions), session facts (`In [n]`, kernel epoch,
+soft-timeout, network). History pane on the right. `human.tell` is cyan, `ask` yellow, answers
+green; kernel output is plain, stderr red.
+
+## Pause and interrupts
+
+Ctrl-C (terminal) / Ctrl-C or Cancel (web) opens the pause prompt **and** holds the loop:
+
+`Interrupt immediately (I) / at end of turn (E) / run Python (P)>`
+
+* `I`/`E`: ask for a message, send `HumanInterrupt`, release the hold. During an LLM call both
+  mean "at the start of the next cell".
+* `P`: with a cell running asks `immediately (I) / at end of turn (E)?` (`I` interrupts with the
+  fixed text `Interrupted by the human to run Python`), otherwise starts Python mode at once.
+* ESC / Cancel: back out and release. Second Ctrl-C at the prompt: `Exit the entire program? (Y/N)`.
+
+**Python mode**: cells run in the same kernel and counter, shown to the model as ordinary
+`In [n]:` cells; multi-line input follows IPython's own completeness check. ESC leaves it in one
+press, discards unsubmitted input and hands control back to the model.
+
+## Decision prompt
+
+Retries exhausted, unknown LLM error, login required: a non-minimizable card (web) or one-line
+prompt (terminal) with the error and Retry / Switch model… (opens Settings) / Exit.
+
+## Settings
+
+F12 (terminal) / sidebar button (web), from every state. A schema-driven editor over
+`~/.runwild/config.json`; the typed definition in `host/config.py` generates the JSON Schema.
+Terminal: tree form (`host/settings_form.py`) with inline edit, list add/delete, multi-line
+strings (Ctrl-S saves), model name completion from the endpoint's `/models`. Web: `@rjsf/core`
+with a model datalist. Secrets are `writeOnly`: masked, replaced only by typing a new value. Edits apply
+immediately and are written to `config.json`. Fixed per session (network, gVisor, NFS, workspace,
+container limits) are not editable here. A preamble edit applies at the next kernel restart.
+
+## Terminal (`host/ui_terminal.py`)
+
+`prompt_toolkit` full screen: sidebar, history, one-line message, prompt (`MESSAGE> ` for an
+`ask`, IPython prompts in Python mode, pause/decision prompts). Asks are queued one by one with a
+count in the sidebar. Short escape timeout for ESC vs Alt. PageUp/PageDown scroll.
+
+## Web (`host/ui_web.py`, `web/`)
+
+Bound to `127.0.0.1`; a token generated at start is in the URL (and then a `SameSite=Strict`
+cookie); HTTP and WebSocket without it are rejected, as are WebSockets from other origins. A
+browser is opened at start-up, otherwise the URL is printed. Asks are cards with a minimize button;
+minimized asks live in the sidebar. Reloading the tab rebuilds the view from `snapshot()`. Build
+the frontend with `npm --prefix web install && npm --prefix web run build` (output `web/dist`).
+Text output only.

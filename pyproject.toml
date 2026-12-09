@@ -1,0 +1,30 @@
+[project]
+name = "runwild"
+version = "0.1.0"
+description = "Python-REPL agent: the LLM speaks Python in a locked-down container"
+requires-python = ">=3.11"
+dependencies = [
+  "ipython>=9",
+  "prompt_toolkit>=3",
+  "openai>=1",
+  "httpx",
+  "fastapi",
+  "uvicorn[standard]",
+  "pydantic>=2",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "playwright"]
+
+[project.scripts]
+runwild = "host.cli:main"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["host"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,6 +1,33 @@
-# Plan: Python-REPL Agent (DRAFT)
+# Plan: Python-REPL Agent
 
-Status: **draft** — decisions below marked *Decided* were agreed in the planning sessions (including the Human UX session, section 8); no open questions remain.
+Status: **implemented**. Decisions below marked *Decided* were agreed in the planning sessions (including the Human UX session, section 8); no open questions remained.
+
+Docs: [architecture](../architecture/python-repl-agent.md), [Human UX](../architecture/human-ux.md), [API](../api/python-repl-agent.md).
+
+## Implementation notes (deviations and clarifications)
+
+Settled at implementation time:
+
+- **`human.ask` / `human.tell` are async** (as in section 1); the default preamble therefore
+  awaits: `from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")`.
+  `tell` additionally sends eagerly, so `human.tell(x)` without `await` works (the forced-clear cell in
+  question 17 relies on it).
+- **`network=none`**: the per-session network is created with `--internal` so the host can still reach
+  the runner at the container's IP (one transport for all modes).
+- **No Jupyter kernel**: the runner hosts an IPython `InteractiveShell` in-process (no `ipykernel`/ZMQ)
+  so signals, async cells and pdb can be driven directly. Consequence: "kernel died" and "runner died"
+  are the same event; the host restarts the runner process.
+- **Deferred `HumanInterrupt`** is a real cell run by the loop before the next LLM call:
+  `from runwild import HumanInterrupt; raise HumanInterrupt('<message>')`.
+- Pdb replies are sent to the debugger as a single line; human cells and loop cells that hit the soft
+  timeout are auto-continued (`c`).
+- The model's reply is rendered in replay from the code that actually ran (fence stripped).
+- **NFS workspace helper**: `nfs/entrypoint.sh` runs `unfsd` with `-p` (do not register with a portmapper).
+  The jail's copy fails on hosts without `rpcbind` ("unable to register (NFS3_PROGRAM, NFS_V3, tcp)"); the
+  volumes pin the port, so registration is not needed. Apply the same change in `../opencode-jail`. With it the
+  workspace mounts over NFS, `.git` is read-only and `/proc/self/mountinfo` shows `nfs` device paths, not the host path.
+- **gVisor (`runsc`)** is not installed on the machine this was built on, so that path is untested
+  (`auto` falls back to runc with a warning, `on` refuses to start).
 
 ## Problem / Goal
 

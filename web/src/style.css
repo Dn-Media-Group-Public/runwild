@@ -1,0 +1,25 @@
+* { box-sizing: border-box }
+body { margin: 0; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; background: #111; color: #ddd }
+#root { height: 100vh }
+.app { display: flex; height: 100vh }
+.sidebar { width: 270px; padding: 12px; background: #1b1b1b; border-right: 1px solid #333; overflow: auto; flex: none }
+.sidebar h4 { margin: 14px 0 4px; color: #fff }
+.sidebar button { margin: 2px 4px 2px 0 }
+.bar { height: 8px; background: #333 } .bar > div { height: 8px; background: #4a8 }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.history { flex: 1; overflow: auto; padding: 12px; white-space: pre-wrap; word-break: break-word }
+.stderr { color: #f77 } .tell { color: #6cf } .ask { color: #fd5 } .answer { color: #7d7 } .notice { color: #c9c; font-style: italic }
+.grey, .grey * { color: #777 !important }
+hr.clear { border: 0; border-top: 1px solid #aaa; margin: 14px 0 }
+.cards { border-top: 1px solid #333; padding: 10px; max-height: 45vh; overflow: auto }
+.card { position: relative; border: 1px solid #555; background: #1d1d24; padding: 10px; margin-bottom: 8px }
+.card .min { position: absolute; top: 4px; right: 6px; cursor: pointer }
+textarea, input { width: 100%; background: #0c0c0c; color: #ddd; border: 1px solid #444; font: inherit; padding: 4px }
+button { background: #2a2a35; color: #ddd; border: 1px solid #555; padding: 4px 10px; font: inherit; cursor: pointer }
+button.danger { border-color: #a44 }
+.modal { position: fixed; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center }
+.modal > div { background: #1d1d24; width: min(760px, 94vw); max-height: 90vh; overflow: auto; padding: 16px; color: #ddd }
+.modal .form-group { margin-bottom: 6px } .modal label { display: block; color: #aaa }
+.modal .field-description, .modal .help-block { color: #888; font-size: 12px }
+.modal .btn-add, .modal .array-item-remove { width: auto }
+.err { color: #f77 }

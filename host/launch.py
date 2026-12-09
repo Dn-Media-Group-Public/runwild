@@ -1,0 +1,317 @@
+"""Docker lifecycle for one session: sandbox container (locked down like opencode-jail), per-session
+network + proxy container, optional NFS workspace helper, and the kernelrunner inside it.
+Ported from ../opencode-jail/src/index.ts (the spec for the exact flags).
+
+The host reaches the runner at the container's IP on the per-session network; nothing is
+published on the host. ``network=none`` uses an ``--internal`` network (host can connect, the
+container has no way out).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import re
+import secrets
+import shutil
+import socket
+import sys
+import tempfile
+from pathlib import Path
+
+from .rpc import RunnerClient
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNNER_PORT = 7777
+PROXY_IMAGE = "runwild-sandbox-proxy:latest"
+NFS_IMAGE = "runwild-sandbox-nfs:latest"
+PORT_LIST_RE = re.compile(r"^(\d{1,5})(,\d{1,5})*$")
+PREFIX = "runwild-sandbox"
+
+
+def log(msg):
+    print("[runwild] " + msg, file=sys.stderr, flush=True)
+
+
+async def docker(*args, check=True, env=None):
+    p = await asyncio.create_subprocess_exec("docker", *args, stdout=asyncio.subprocess.PIPE,
+                                             stderr=asyncio.subprocess.PIPE, env=env)
+    out, err = await p.communicate()
+    if check and p.returncode != 0:
+        raise RuntimeError("docker %s failed (%d): %s" % (" ".join(args[:2]), p.returncode, (err or out).decode().strip()))
+    return p.returncode, out.decode(), err.decode()
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+async def detect_gvisor():
+    rc, out, _ = await docker("info", "--format", "{{json .Runtimes}}", check=False)
+    return rc == 0 and '"runsc"' in out
+
+
+def detect_nfs():
+    return bool(shutil.which("mount.nfs") or os.access("/usr/sbin/mount.nfs", os.X_OK))
+
+
+def tree_hash(*paths):
+    h = hashlib.sha256()
+    for p in paths:
+        for f in sorted(Path(p).rglob("*")) if Path(p).is_dir() else [Path(p)]:
+            if f.is_file() and "__pycache__" not in f.parts:
+                h.update(str(f.relative_to(ROOT)).encode()); h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+async def image_exists(tag):
+    return (await docker("image", "inspect", tag, check=False))[0] == 0
+
+
+async def cleanup_orphans():
+    """Remove leftovers of crashed sessions (exited containers, unused networks, NFS volumes)."""
+    _, out, _ = await docker("ps", "-a", "--filter", "name=%s-" % PREFIX, "--filter", "status=exited",
+                             "--filter", "status=dead", "--filter", "status=created", "--format", "{{.Names}}", check=False)
+    for name in out.split():
+        await docker("rm", "-f", name, check=False)
+    _, out, _ = await docker("network", "ls", "--filter", "name=%s-net-" % PREFIX, "--format", "{{.Name}}", check=False)
+    for net in out.split():
+        _, n, _ = await docker("network", "inspect", net, "--format", "{{len .Containers}}", check=False)
+        if n.strip() == "0":
+            await docker("network", "rm", net, check=False)
+    _, out, _ = await docker("volume", "ls", "--filter", "name=%s-vol-" % PREFIX, "--format", "{{.Name}}", check=False)
+    for v in out.split():
+        await docker("volume", "rm", v, check=False)
+
+
+class Sandbox:
+    """One session's containers. ``start()`` -> RunnerClient; ``restart()`` re-runs the runner."""
+
+    def __init__(self, workspace, defaults, softtimeout=120, network=None, gvisor=None, nfs=None):
+        self.dir = Path(workspace).resolve()
+        self.d = defaults
+        self.network = network or defaults.network
+        self.gvisor_opt, self.nfs_opt = gvisor or defaults.gvisor, nfs or defaults.nfs
+        self.softtimeout = softtimeout
+        self.id = secrets.token_hex(6)
+        self.token = secrets.token_urlsafe(32)
+        self.name = "%s-%s" % (PREFIX, self.id)
+        self.net_name = "%s-net-%s" % (PREFIX, self.id)
+        self.proxy_name = "%s-proxy-%s" % (PREFIX, self.id)
+        self.nfs_name = "%s-nfs-%s" % (PREFIX, self.id)
+        self.volumes: list[str] = []
+        self.tmp = None
+        self.proc = None
+        self.ip = None
+        self.uid, self.gid = os.getuid(), os.getgid()
+        for p in (self.d.allowed_ports, self.d.blocked_ports):
+            if p and not PORT_LIST_RE.match(p):
+                raise ValueError("invalid port list: %r" % p)
+
+    # ------------------------------------------------------------------ images
+    async def ensure_images(self):
+        if self.network == "restricted" and not await image_exists(PROXY_IMAGE):
+            log("building proxy image ...")
+            await docker("build", "-t", PROXY_IMAGE, str(ROOT / "proxy"))
+        safe = re.sub(r"[^a-zA-Z0-9]+", "-", self.d.base_image).strip("-")
+        self.image = "runwild-sandbox-%s-%d-%d-%s:latest" % (safe, self.uid, self.gid, tree_hash(ROOT / "sandbox", ROOT / "runner"))
+        if not await image_exists(self.image):
+            log("building sandbox image %s ..." % self.image)
+            await docker("build", "-f", str(ROOT / "sandbox" / "Dockerfile"), "--build-arg", "BASE_IMAGE=" + self.d.base_image,
+                         "--build-arg", "UID=%d" % self.uid, "--build-arg", "GID=%d" % self.gid, "-t", self.image, str(ROOT))
+
+    # ------------------------------------------------------------------ network
+    async def start_network(self):
+        if self.network == "unrestricted":
+            return []
+        if self.network == "none":
+            # --internal: the host can still reach the container's IP, the container has no way out
+            await docker("network", "create", "--driver", "bridge", "--internal", self.net_name)
+            return ["--network", self.net_name]
+        # restricted: dedicated bridge, no masquerade; all egress goes through the filtering proxy
+        await docker("network", "create", "--driver", "bridge", "--opt",
+                     "com.docker.network.bridge.enable_ip_masquerade=false", self.net_name)
+        d = self.d
+        await docker("run", "-d", "--name", self.proxy_name, "--network", self.net_name, "--cap-add", "NET_ADMIN",
+                     "--sysctl", "net.ipv4.ip_forward=1", "--security-opt", "no-new-privileges",
+                     "-e", "BW_RATE=" + d.bw_rate, "-e", "BW_BURST=" + d.bw_burst, "-e", "BW_LATENCY=" + d.bw_latency,
+                     "-e", "ALLOWED_PORTS=" + d.allowed_ports, "-e", "BLOCKED_PORTS=" + d.blocked_ports, PROXY_IMAGE)
+        await docker("network", "connect", "bridge", self.proxy_name)
+        for _ in range(60):
+            _, out, err = await docker("logs", self.proxy_name, check=False)
+            if "[proxy] ready" in out + err:
+                break
+            await asyncio.sleep(0.5)
+        else:
+            raise RuntimeError("proxy container %s did not become ready" % self.proxy_name)
+        fmt = '{{index (index .NetworkSettings.Networks "%s") "IPAddress"}}' % self.net_name
+        self.proxy_ip = (await docker("inspect", "--format", fmt, self.proxy_name))[1].strip()
+        if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", self.proxy_ip):
+            raise RuntimeError("proxy IP has unexpected format: %r" % self.proxy_ip)
+        return ["--network", self.net_name, "--dns", self.proxy_ip]
+
+    # ------------------------------------------------------------------ workspace mounts
+    def _stubs(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix=PREFIX + "-"))
+        for name in ("empty", "cursor", "vscode"):
+            (self.tmp / name).mkdir()
+            (self.tmp / name).chmod(0o555)
+        (self.tmp / "empty-config").write_text("")
+        (self.tmp / "empty-config").chmod(0o444)
+
+    def _bind_mounts(self):
+        t, ws = self.tmp, self.dir
+        m = ["-v", "%s:/workspace:rw" % ws]
+        if (ws / ".git").exists():       # a missing bind source would be created on the host
+            m += ["-v", "%s/.git:/workspace/.git:ro" % ws]
+            if (ws / ".git").is_dir():
+                m += ["-v", "%s/empty:/workspace/.git/hooks:ro" % t]
+        return m + ["-v", "%s/empty:/workspace/.claude:ro" % t, "-v", "/dev/null:/workspace/.aider.conf.yml:ro",
+                    "-v", "%s/cursor:/workspace/.cursor:ro" % t, "-v", "%s/vscode:/workspace/.vscode:ro" % t]
+
+    async def nfs_mounts(self):
+        """unfs3 helper + NFS volumes: mountinfo inside the sandbox shows an NFS server, not the host path."""
+        await docker("build", "-t", NFS_IMAGE, str(ROOT / "nfs")) if not await image_exists(NFS_IMAGE) else None
+        port, sid = free_port(), self.id
+        await docker("run", "-d", "--name", self.nfs_name, "--network", "host", "-e", "NFS_PORT=%d" % port, "-e", "SESSION_ID=" + sid,
+                     "-v", "%s:/sessions/%s/data:rw" % (self.dir, sid), "-v", "%s/.git:/sessions/%s/git:ro" % (self.dir if (self.dir / ".git").exists() else self.tmp / "empty", sid),
+                     "-v", "%s:/sessions/%s/stubs:ro" % (self.tmp, sid), "--security-opt", "no-new-privileges", NFS_IMAGE)
+        for _ in range(20):
+            try:
+                _, w = await asyncio.open_connection("127.0.0.1", port); w.close(); break
+            except OSError:
+                await asyncio.sleep(0.5)
+        else:
+            raise RuntimeError("NFS helper did not start on port %d" % port)
+
+        async def vol(name, device, ro):
+            opts = "addr=127.0.0.1,port=%d,mountport=%d,nfsvers=3,nolock,soft,%s" % (port, port, "ro" if ro else "rw")
+            await docker("volume", "create", "--driver", "local", "--opt", "type=nfs", "--opt", "o=" + opts,
+                         "--opt", "device=" + device, name)
+            self.volumes.append(name)
+        v = "%s-vol-%s-" % (PREFIX, sid)
+        await vol(v + "ws", ":/sessions/%s/data" % sid, False)
+        await vol(v + "git", ":/sessions/%s/git" % sid, True)
+        await vol(v + "stubs", ":/sessions/%s/stubs" % sid, True)
+        rc, _, err = await docker("run", "--rm", "--mount", "type=volume,source=%sws,target=/probe" % v, "alpine", "ls", "/probe", check=False)
+        if rc != 0:
+            raise RuntimeError("NFS volume probe failed: " + err)
+        m = ["--mount", "type=volume,source=%sws,target=/workspace" % v, "--mount", "type=volume,source=%sgit,target=/workspace/.git" % v]
+        for sub in (".claude", ".cursor", ".vscode"):
+            m += ["--mount", "type=volume,source=%sstubs,target=/workspace/%s" % (v, sub)]
+        return m
+
+    # ------------------------------------------------------------------ start / stop
+    async def start(self) -> RunnerClient:
+        if not shutil.which("docker"):
+            raise RuntimeError("docker not found")
+        if not self.dir.is_dir():
+            raise RuntimeError("workspace %s is not a directory" % self.dir)
+        await cleanup_orphans()
+        use_gvisor = False
+        present = await detect_gvisor()
+        if self.gvisor_opt == "on" and not present:
+            raise RuntimeError('gvisor "on" but the runsc runtime is not registered with Docker')
+        if self.gvisor_opt != "off":
+            use_gvisor = present
+            if not present:
+                log("WARNING: gVisor (runsc) not found; the host path is visible in /proc/self/mountinfo inside the sandbox")
+        use_nfs = self.nfs_opt != "off" and detect_nfs()
+        if self.nfs_opt == "on" and not use_nfs:
+            raise RuntimeError('nfs "on" but nfs-common (mount.nfs) is missing')
+        if self.nfs_opt == "auto" and not use_nfs:
+            log("WARNING: nfs-common not found; the host path is visible in /proc/self/mountinfo inside the sandbox")
+        try:
+            await self.ensure_images()
+            self._stubs()
+            net_args = await self.start_network()
+            mounts = None
+            if use_nfs:
+                try:
+                    mounts = await self.nfs_mounts()
+                except Exception as e:
+                    log("WARNING: NFS workspace failed (%s); falling back to a bind mount" % e)
+                    await self._rm_nfs()
+            mounts = mounts or self._bind_mounts()
+            d = self.d
+            await docker("run", "-d", "--name", self.name, *net_args, *(["--runtime=runsc"] if use_gvisor else []), *mounts,
+                         "--workdir", "/workspace", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                         "--security-opt", "seccomp=%s" % (ROOT / "seccomp-sandbox.json"),
+                         "--memory", d.memory, "--cpus", str(d.cpus), "--pids-limit", str(d.pids), self.image)
+            if self.network == "restricted":     # default route through the proxy, set from a helper sharing the netns
+                await docker("run", "--rm", "--network", "container:" + self.name, "--cap-add", "NET_ADMIN",
+                             "--security-opt", "no-new-privileges", "alpine", "sh", "-c",
+                             "ip route replace default via %s && ip route show" % self.proxy_ip)
+            fmt = '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'
+            ips = (await docker("inspect", "--format", fmt, self.name))[1].split()
+            self.ip = ips[0]
+            log("sandbox %s up (network: %s, gvisor: %s, nfs: %s, ip %s)" % (self.name, self.network, use_gvisor, bool(self.volumes), self.ip))
+            return await self.restart()
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def restart(self) -> RunnerClient:
+        """(Re)start the runner process in the running container and connect to it."""
+        await self.kill_runner()
+        env = dict(os.environ, RUNWILD_TOKEN=self.token)       # `-e NAME` copies it from our env: not in argv
+        self.proc = await asyncio.create_subprocess_exec(
+            "docker", "exec", "--user", "%d:%d" % (self.uid, self.gid), "-w", "/workspace", "-e", "RUNWILD_TOKEN",
+            "-e", "RUNWILD_PORT=%d" % RUNNER_PORT, "-e", "RUNWILD_SOFTTIMEOUT=%s" % self.softtimeout,
+            self.name, "/opt/venv/bin/python", "/opt/runwild/kernelrunner.py", env=env,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            return await RunnerClient.connect(self.ip, RUNNER_PORT, self.token)
+        except OSError as e:
+            if await self.container_gone():
+                raise SessionGone("the sandbox container is gone")
+            raise
+
+    async def kill_runner(self):
+        if self.proc and self.proc.returncode is None:
+            await docker("exec", self.name, "pkill", "-f", "kernelrunner.py", check=False)
+            await self.proc.wait()
+
+    async def container_gone(self):
+        _, out, _ = await docker("inspect", "--format", "{{.State.Running}}", self.name, check=False)
+        return out.strip() != "true"
+
+    async def wait_exit(self):
+        """Exit code of the runner (e.g. 137 = killed, likely out of memory)."""
+        code = await self.proc.wait()
+        if await self.container_gone():
+            raise SessionGone("the sandbox container is gone")
+        return code
+
+    async def _rm_nfs(self):
+        for v in self.volumes:
+            await docker("volume", "rm", v, check=False)
+        self.volumes = []
+        await docker("rm", "-f", self.nfs_name, check=False)
+
+    async def stop(self):
+        await docker("rm", "-f", self.name, check=False)
+        await self._rm_nfs()
+        if self.network != "unrestricted":
+            await docker("rm", "-f", self.proxy_name, check=False)
+            await docker("network", "rm", self.net_name, check=False)
+        if self.tmp:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def stop_sync(self):
+        """Best effort for atexit: remove everything with plain subprocess calls."""
+        import subprocess
+        for args in (["rm", "-f", self.name, self.proxy_name, self.nfs_name], ["network", "rm", self.net_name]):
+            subprocess.run(["docker", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for v in self.volumes:
+            subprocess.run(["docker", "volume", "rm", v], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if self.tmp:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class SessionGone(Exception):
+    """The container no longer exists: the session ends."""

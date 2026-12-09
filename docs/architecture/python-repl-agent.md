@@ -1,0 +1,132 @@
+# Python-REPL agent: architecture
+
+An agentic coding framework with no tool calls and no chat protocol. Every model reply is
+Python and is executed; everything the model reads is IPython-style output. The model talks to
+the human through `human` (`await human.ask(...)`, `human.tell(...)`).
+
+See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
+[Human UX](human-ux.md) · [API reference](../api/python-repl-agent.md)
+
+## Process split
+
+```
+host process (Python/asyncio)                         container (per session)
+┌──────────────────────────────┐    JSON-RPC/TCP     ┌────────────────────────────┐
+│ cli → Chat ← UI (term / web) │  one port, token    │ kernelrunner.py            │
+│       Agent (loop.py)        │◄───────────────────►│  IPython InteractiveShell  │
+│  Transcript, compaction      │  container IP:7777  │  + reader thread           │
+│  LLM client, auth, config    │                     │  runwild.py (human, …)     │
+└──────────────────────────────┘                     └────────────────────────────┘
+```
+
+* The **host** holds the API key/tokens and the raw history, calls the LLM and drives the
+  container. Tokens and secrets never enter the container (`host/auth.py`, `~/.runwild/`).
+* The **container** is locked down like `opencode-jail` (`host/launch.py`, a port of
+  `../opencode-jail/src/index.ts`; `sandbox/`, `proxy/`, `nfs/`, `seccomp-sandbox.json` are
+  copied; the jail's own security notes are in `docs/reference/`): `--cap-drop ALL`,
+  `no-new-privileges`, seccomp profile, memory/cpu/pids limits, `.git` and agent config
+  directories read-only on top of the read-write `/workspace`, gVisor (`runsc`) when present,
+  optional NFS workspace helper (hides the host path from `/proc/self/mountinfo`).
+* **Network** (fixed per session, `--network`): `restricted` (default) = per-session bridge
+  without masquerade + proxy container (TCP 80/443 only, private ranges blocked, dnsmasq,
+  bandwidth shaping); `unrestricted` = default bridge; `none` = per-session `--internal`
+  bridge, so the host can still reach the runner by IP while the container has no way out.
+  Nothing is published on the host.
+* The runner is started with `docker exec` (token via `-e RUNWILD_TOKEN`, copied from the host
+  environment, so it is not in argv). It exits when the host connection drops; the container
+  runs without a restart policy and is removed on exit (`Sandbox.stop`, `atexit`, SIGTERM/SIGHUP).
+  No session resume.
+
+## The runner
+
+`runner/kernelrunner.py` hosts an IPython `InteractiveShell` **in-process** (not a Jupyter
+kernel behind ZMQ): the main thread owns the shell and an asyncio loop, so signals, async cells
+(top-level `await`) and the debugger work directly; a reader thread serves the socket while a cell
+blocks. A kernel crash is a runner crash: the host restarts the runner process the same way.
+
+* **Output**: fd 1 and 2 are redirected into pipes read by one thread, so subprocess output is
+  captured too; `output{stream, text}` with stream `stdout` / `stderr` / `result`
+  (`Out[n]: repr`). Tracebacks are written to stderr (colours off). A sync token written to both
+  pipes orders `result`, tracebacks and `done` after everything printed before them.
+* **Stdin** is not connected: `input()` raises `StdinNotImplementedError`.
+* **Human interrupt**: a SIGUSR1 handler raises `HumanInterrupt(message)` in the main thread (also
+  breaks out of blocking calls). If an `ask` is pending the exception is set on its future; in a
+  pdb prompt the pending read raises. An async cell parked in the event loop is cancelled
+  instead (`CancelledError: HumanInterrupt: <message>`).
+* **Soft timeout**: `ITIMER_REAL`/SIGALRM; the handler opens IPython's debugger (`ipdb> `) at the
+  interrupted frame with stdin/stdout wired to the RPC channel (`debug_prompt` / `debug_input`).
+  `c` re-arms, `q` raises `BdbQuit`. For an async cell the debugger inspects only, and `q`
+  cancels the cell. The timer is paused while the cell waits in `human.ask`. Known limit: a long
+  blocking C call delays the prompt until it returns.
+
+## Transcript (`host/transcript.py`)
+
+The model sees an IPython session as alternating chat messages: assistant = the code the model
+wrote (a surrounding ```` ``` ```` / ```` ```python ```` fence is stripped before running), user
+= output + the next prompt (`In [n+1]: `, or `ipdb> `). The first user message holds the
+**preamble cells** (the "system prompt": real cells, default
+`from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")`),
+pinned, never compacted. Multi-line inputs are rendered with `   ...: ` continuation prompts.
+Human cells (Python mode), the preamble and loop-generated cells appear inside the user
+message as ordinary `In [n]:` entries. `tell`/`ask`/answers are UI-only, never in the transcript.
+
+`Transcript.entries` is the raw append-only history; the rendering is a pure function of the
+entries and each entry's `cap`.
+
+### Truncation and compaction
+
+* Per output, `truncate()` keeps `cap` chars: `Out[n]` repr first, then stderr, then stdout; of
+  each, 30% from the start and 70% from the end, on line boundaries; each gap becomes
+  `[... N lines, M chars truncated ...]`.
+* Goal: protect the provider's prefix cache. A message's rendering changes only at **compaction
+  events**, which re-cap many messages at once; between events the rendering is append-only. Caps
+  only shrink.
+* Event: `cap_i = max(floor, k·f(age_i))`, `f(age) = 1/(1+age/h)`; `k` by bisection so the
+  transcript reaches the low-water mark `L`. Triggers: size over `H` (hysteresis), or the cache
+  being cold (idle gap) and size over `H_idle`. If code and prompts alone exceed `L`, outputs
+  drop to the floor and the human is told to use `clear()`.
+* **Forced clear**: transcript over `summarizer.hard_limit_tokens` after compaction, or an LLM
+  context-length error → a separate LLM call summarizes the history (chunked, oldest first), then
+  two real cells run: `__msg__ = "…"` (removed by the clear) and
+  `clear(); print(__msg__); human.tell(__msg__)` (the survivor).
+* `clear()`: takes effect when the cell ends; the model then sees a copy of the preamble cells and
+  outputs (not re-run), the clear-calling cell and what follows. The execution counter and kernel
+  state are untouched; the human pane gets a bar instead of being cleared.
+
+## Agent loop (`host/loop.py`)
+
+Autonomous: reply → run → output → reply. No runaway cap; the human controls it with Ctrl-C.
+
+* **Pause / interrupt**: `Chat.pause()` clears a gate the loop waits on before every LLM call, so it
+  cannot return to the model until the human answers. `HumanInterrupt` is delivered immediately
+  to a running cell (also inside `ask` and pdb) or deferred: at the start of the next cell the loop
+  runs the real cell `from runwild import HumanInterrupt; raise HumanInterrupt('…')` *before*
+  calling the LLM. A reply from an LLM call in flight is discarded and never enters the transcript.
+* **LLM errors**: 429/5xx/network → exponential backoff up to `retry.max_attempts`, then the
+  decision prompt; 401 → one token refresh; context length → forced clear then one retry;
+  anything else → decision prompt (Retry / Switch model… / Exit).
+* **Kernel death**: the host restarts the runner, appends the banner
+  `Kernel died (exit 137, likely out of memory). Restarted; all variables are lost.`, re-runs the
+  preamble for real, and numbering restarts (`In [1]`); the raw history log tags entries with the
+  kernel epoch. If the container is gone the session ends.
+
+## LLM client and auth
+
+OpenAI-compatible chat completions through the `openai` library (`host/llm.py`); the provider's
+automatic prefix caching is relied upon (no explicit breakpoints). `host/auth.py`: a static API key,
+OAuth2 client credentials (id + secret, no human), or dynamic client registration + authorization
+code flow with PKCE and a loopback listener on `127.0.0.1:1337` that is up only during the login.
+`~/.runwild/tokens.json` (0600) is shared between instances; refresh and login run under an
+exclusive `flock` and re-read the file after taking it.
+
+## Security notes
+
+* A single token authenticates the runner port, so any client that can chat can also execute code:
+  UI clients are trusted. The web UI binds `127.0.0.1`, requires a start-up token (cookie / URL) on
+  HTTP and WebSocket, and checks the WebSocket `Origin`.
+* The model's code runs in the same process as the runner, so it can read the runner token; the
+  token only guards against other containers/hosts on the session bridge.
+* The sandbox can reach the host's address on the session bridge (same as the jail); services bound
+  to `127.0.0.1` on the host (including the web UI) are not reachable from it.
+* After a hard kill of the host (SIGKILL) the container keeps running until the next start's orphan
+  cleanup removes it once it has exited; the runner itself exits when the connection drops.

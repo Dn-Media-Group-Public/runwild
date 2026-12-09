@@ -1,0 +1,100 @@
+import asyncio, tempfile
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from host.chat import Chat
+from host.config import Config
+from host.history import HistoryLog
+from host.loop import Agent
+from host.ui_terminal import TerminalUI
+from session_local import LocalSession
+from test_agent import FakeLLM, PRE
+
+
+async def wait_for(cond, t=20):
+    for _ in range(int(t / 0.05)):
+        if cond():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("timeout")
+
+
+def test_keys_drive_ask_pause_interrupt_and_python_mode():
+    async def go():
+        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        chat = Chat(cfg)
+        async def slow(messages):
+            await asyncio.sleep(1.5)       # an LLM call that is in flight when the human presses Ctrl-C
+            return "print('stale reply, must be dropped')"
+        llm = FakeLLM(["print('one')", "import time\ntime.sleep(60)", slow])
+        agent = Agent(cfg, chat, llm, LocalSession(), log=HistoryLog(tempfile.mkdtemp()))
+        with create_pipe_input() as inp:
+            ui = TerminalUI(chat, input=inp, output=DummyOutput())
+            uitask = asyncio.ensure_future(ui.run())
+            atask = asyncio.ensure_future(agent.run())
+            await wait_for(lambda: chat.asks)
+            assert ui._prompt() == "MESSAGE> "
+            inp.send_text("do it\r")
+            await wait_for(lambda: agent.phase == "runner" and agent.n >= 3)
+            inp.send_text("\x03")                                   # Ctrl-C -> pause prompt, loop held
+            await wait_for(lambda: ui.mode == "pause" and not chat.go.is_set())
+            inp.send_text("i")
+            await wait_for(lambda: ui.mode == "pause_msg")
+            inp.send_text("stop that\r")
+            await wait_for(lambda: len(llm.seen) == 3)                # back at the LLM after the interrupt traceback
+            assert chat.go.is_set() and ui.mode == "idle"
+            assert "HumanInterrupt: stop that" in "".join(m["content"] for m in agent.t.render())
+            inp.send_text("\x03"); await wait_for(lambda: ui.mode == "pause")
+            inp.send_text("p")                                      # LLM in flight: no 'when' question
+            await wait_for(lambda: ui.mode == "python")
+            inp.send_text("x = 20\r")
+            await wait_for(lambda: agent.n >= 5)
+            inp.send_text("def f():\rreturn x + 22\r\r")           # multi-line like IPython: auto-indent
+            await wait_for(lambda: agent.n >= 6)
+            inp.send_text("f()\r")
+            await wait_for(lambda: agent.n >= 7)
+            assert "stale reply" not in "".join(m["content"] for m in agent.t.render())
+            inp.send_text("\x1b")                                   # ESC leaves Python mode
+            await wait_for(lambda: ui.mode == "idle" and chat.go.is_set())
+            text = "".join(m["content"] for m in agent.t.render())
+            assert "Out[6]: 42" in text and "def f():\n   ...:     return x + 22" in text
+            # F12 settings: edit the soft timeout through the schema form
+            inp.send_text("\x1b[24~")
+            await wait_for(lambda: ui.mode == "settings")
+            rows = ui._rows()
+            ui.sel = [r["name"] for r in rows].index("softtimeout")
+            inp.send_text("\r"); await wait_for(lambda: ui.mode == "edit")
+            ui.input.text = "77"; inp.send_text("\r")
+            await wait_for(lambda: cfg.softtimeout == 77)
+            inp.send_text("\x1b"); await wait_for(lambda: ui.mode == "idle")
+            for t in (uitask, atask): t.cancel()
+            await agent.session.stop()
+    asyncio.run(go())
+
+
+def test_decision_prompt_shows_error_and_survives_settings():
+    from host.llm import UnknownLLMError
+    async def go():
+        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        chat = Chat(cfg)
+        llm = FakeLLM([UnknownLLMError("boom: model not found"), "print('recovered')"])
+        agent = Agent(cfg, chat, llm, LocalSession(), log=HistoryLog(tempfile.mkdtemp()))
+        with create_pipe_input() as inp:
+            ui = TerminalUI(chat, input=inp, output=DummyOutput())
+            uitask = asyncio.ensure_future(ui.run()); atask = asyncio.ensure_future(agent.run())
+            await wait_for(lambda: chat.asks); inp.send_text("go\r")
+            await wait_for(lambda: ui.mode == "decision")
+            assert "boom: model not found" in ui.msg                       # the one-line prompt shows the error
+            assert ui._prompt() == "Retry (R) / Switch model (S) / Exit (X)> "
+            inp.send_text("s"); await wait_for(lambda: ui.mode == "settings")
+            ui.sel = [r["name"] for r in ui._rows()].index("model")
+            inp.send_text("\r"); await wait_for(lambda: ui.mode == "edit")
+            ui.input.text = "better-model"; inp.send_text("\r")
+            await wait_for(lambda: cfg.llm.model == "better-model" and ui.mode == "settings")
+            inp.send_text("\x1b")                                           # ESC: the decision prompt must come back
+            await wait_for(lambda: ui.mode == "decision" and chat.decision)
+            inp.send_text("r")
+            await wait_for(lambda: llm.exhausted)
+            assert "recovered" in "".join(m["content"] for m in agent.t.render()) and ui.mode == "idle"
+            for t in (uitask, atask): t.cancel()
+            await agent.session.stop()
+    asyncio.run(go())
