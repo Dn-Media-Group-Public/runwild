@@ -140,6 +140,7 @@ def make_shell(conn, capture):
     def showtraceback_out(self, etype, evalue, stb):   # tracebacks go to stderr, like the real terminal
         capture.sync()
         sys.stderr.write(self.InteractiveTB.stb2text(stb) + "\n")
+    shell.system = shell.system_raw   # default uses a pexpect pty that forwards stdin: `!cat` would hang
     InteractiveShell._showtraceback = showtraceback_out
     structured = shell.InteractiveTB.structured_traceback
 
@@ -215,6 +216,7 @@ def serve_socket(port, token):
 
 
 def main():
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)   # every process we or the cell spawn get EOF, not the container's stdin
     token = os.environ.pop("RUNWILD_TOKEN")
     port = int(os.environ.get("RUNWILD_PORT", "7777"))
     conn = serve_socket(port, token)
