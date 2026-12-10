@@ -150,3 +150,15 @@ def test_file_tools_read_edit(r, tmp_path):
     o = r.run(f"from runwild import Read, Edit; Read({str(f)!r}); Edit({str(f)!r}, 'hello', 'bye')")
     assert "     1\thello" in o["stdout"] and "has been updated" in o["stdout"]
     assert f.read_text() == "bye\n"
+
+
+def test_tier_selection():
+    from host.launch import pick_tier, parse_uid_map, sandbox_ids
+    ident, shifted = parse_uid_map("0 0 4294967295\n"), parse_uid_map("0 100000 65536\n")
+    assert pick_tier(True, "", [], 1000) == 1
+    assert pick_tier(False, "[name=rootless]", shifted, 1000) == 2
+    assert pick_tier(False, "[name=userns]", parse_uid_map("0 100000 65536\n1000 1000 1\n"), 1000) == 3
+    assert pick_tier(False, "[name=userns]", shifted, 1000) == 4
+    assert pick_tier(False, "[name=seccomp]", ident, 1000) == 4
+    class D: sandbox_uid = sandbox_gid = 10001
+    assert sandbox_ids(10001, 5, D) == (10002, 10001)

@@ -64,6 +64,8 @@ class Defaults(BaseModel):
     network: Literal["restricted", "unrestricted", "none"]
     gvisor: Literal["auto", "on", "off"]
     nfs: Literal["auto", "on", "off"]
+    sandbox_uid: int      # tier 1 (NFS) only; the host uid/gid is read at runtime
+    sandbox_gid: int
     base_image: str
     bw_rate: str
     bw_burst: str

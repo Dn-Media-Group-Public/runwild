@@ -1,6 +1,6 @@
 # Plan: Host-owned workspace files and tiered sandbox user
 
-Status: **draft for review.** All decisions below were agreed in the planning session.
+Status: **implemented.** Step 1 experiments not run (no `mount.nfs` on the dev host): NFS root-ownership and userns-remap client behaviour are unverified; tiers 2/3 detection is covered only by the pure-function test.
 
 ## Problem / Goal
 

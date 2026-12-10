@@ -146,11 +146,9 @@ User namespace remapping is a Docker daemon-level setting — it cannot be enfor
 
 **Caveats:**
 - Applies to all containers on the daemon, not just this plugin.
-- Volume-mounted files owned by host UID `X` must be world-readable or group-accessible
-  to the remapped UID. The plugin mounts `/workspace` as the host user's directory — you
-  may need to adjust permissions or use ACLs.
-- The `HOST_UID`/`HOST_GID` passed to `--user` inside the container will mismatch after
-  remapping; review `installDeps` user creation if enabling this.
+- Workspace ownership no longer needs ACLs: runwild picks a tier at startup (NFS squash, rootless Docker,
+  remap with host uid passed through, plain bind mount) and warns if files end up owned by another uid.
+  See also: [Plan: Host-owned workspace files](../implemented-plans/host-uid-ownership.md)
 
 When enabled, this is the strongest available mitigation against kernel escape → host root.
 

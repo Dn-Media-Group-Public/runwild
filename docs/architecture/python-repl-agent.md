@@ -170,3 +170,9 @@ exclusive `flock` and re-read the file after taking it.
   to `127.0.0.1` on the host (including the web UI) are not reachable from it.
 * After a hard kill of the host (SIGKILL) the container keeps running until the next start's orphan
   cleanup removes it once it has exited; the runner itself exits when the connection drops.
+
+## Sandbox user
+
+The sandbox container's PID 1 and the runner run as a tier-dependent `--user` (see [security](security.md#sandbox-user-and-workspace-ownership)); the image is shared across host users (fixed uid 10001 user, tag has no uid/gid). `Sandbox.start()` logs the tier and runs an ownership probe.
+
+See also: [Plan: Host-owned workspace files](../implemented-plans/host-uid-ownership.md)

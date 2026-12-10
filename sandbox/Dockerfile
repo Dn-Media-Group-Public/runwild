@@ -3,8 +3,8 @@
 ARG BASE_IMAGE=ubuntu:latest
 FROM ${BASE_IMAGE}
 
-ARG UID=1000
-ARG GID=1000
+ARG UID=10001
+ARG GID=10001
 
 # Tools the model's Python session and shell-outs can use; python3 + venv for the runner.
 RUN \
@@ -24,7 +24,7 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir ipytho
 
 COPY runner/ /opt/runwild/
 
-# Same UID/GID as the host user so files in the mounted workspace keep their ownership.
+# Fixed sandbox user (tier 1 / NFS); other tiers run as --user host uid:gid or 0:0 with no passwd entry.
 RUN groupadd -g ${GID} sandbox 2>/dev/null || true && \
     useradd -m -u ${UID} -g ${GID} -s /bin/bash sandbox 2>/dev/null || true
 

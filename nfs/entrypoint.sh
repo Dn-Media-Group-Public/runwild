@@ -10,7 +10,8 @@ set -e
 NFS_PORT="${NFS_PORT:-2049}"
 SESSION_ID="${SESSION_ID:-default}"
 SDIR="/sessions/${SESSION_ID}"
-printf "${SDIR}/data  0.0.0.0/0(rw,all_squash,anonuid=0,anongid=0,insecure)\n"  > /etc/exports
-printf "${SDIR}/git   0.0.0.0/0(ro,all_squash,anonuid=0,anongid=0,insecure)\n"  >> /etc/exports
-printf "${SDIR}/stubs 0.0.0.0/0(ro,all_squash,anonuid=0,anongid=0,insecure)\n" >> /etc/exports
+case "${HOST_UID}${HOST_GID}" in ""|*[!0-9]*) echo "HOST_UID/HOST_GID must be integers" >&2; exit 1;; esac
+printf "${SDIR}/data  0.0.0.0/0(rw,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  > /etc/exports
+printf "${SDIR}/git   0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  >> /etc/exports
+printf "${SDIR}/stubs 0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n" >> /etc/exports
 exec unfsd -d -p -e /etc/exports -n "${NFS_PORT}" -m "${NFS_PORT}" -t

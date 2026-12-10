@@ -65,6 +65,41 @@ def detect_nfs():
     return bool(shutil.which("mount.nfs") or os.access("/usr/sbin/mount.nfs", os.X_OK))
 
 
+def parse_uid_map(text):
+    return [tuple(int(x) for x in l.split()) for l in text.splitlines() if len(l.split()) == 3]
+
+
+def pick_tier(use_nfs, security_opts, uid_map, uid):
+    """1 NFS, 2 rootless Docker, 3 userns-remap passing the host uid through, 4 plain bind mount."""
+    if use_nfs:
+        return 1
+    if "rootless" in security_opts:
+        return 2
+    if "userns" in security_opts and any(i <= uid < i + n and o + uid - i == uid for i, o, n in uid_map):
+        return 3
+    return 4
+
+
+def sandbox_ids(uid, gid, d):
+    """Fixed sandbox uid/gid for tier 1, bumped when it collides with the host user's."""
+    return d.sandbox_uid + (d.sandbox_uid == uid), d.sandbox_gid + (d.sandbox_gid == gid)
+
+
+async def detect_userns():
+    """(docker security options text, /proc/self/uid_map of a throwaway container)."""
+    _, opts, _ = await docker("info", "--format", "{{.SecurityOptions}}", check=False)
+    _, m, _ = await docker("run", "--rm", "alpine", "cat", "/proc/self/uid_map", check=False)
+    return opts, parse_uid_map(m)
+
+
+FIXES = {
+    2: "", 3: "",
+    4: 'enable user namespace remapping with host uid passed through: "userns-remap" in /etc/docker/daemon.json plus '
+       '"<user>:<hostuid>:1\n<user>:100000:65536"-style /etc/subuid entries (see docs/architecture/security.md), or install NFS (nfs-common)',
+    1: "check that the nfs helper runs with --user and anonuid/anongid from HOST_UID/HOST_GID",
+}
+
+
 def tree_hash(*paths):
     h = hashlib.sha256()
     for p in paths:
@@ -114,6 +149,7 @@ class Sandbox:
         self.proc = None
         self.ip = None
         self.uid, self.gid = os.getuid(), os.getgid()
+        self.tier, self.user = 4, "%d:%d" % (self.uid, self.gid)
         for p in (self.d.allowed_ports, self.d.blocked_ports):
             if p and not PORT_LIST_RE.match(p):
                 raise ValueError("invalid port list: %r" % p)
@@ -124,11 +160,11 @@ class Sandbox:
             log("building proxy image ...")
             await docker("build", "-t", PROXY_IMAGE, str(ROOT / "proxy"))
         safe = re.sub(r"[^a-zA-Z0-9]+", "-", self.d.base_image).strip("-")
-        self.image = "runwild-sandbox-%s-%d-%d-%s:latest" % (safe, self.uid, self.gid, tree_hash(ROOT / "sandbox", ROOT / "runner"))
+        self.image = "runwild-sandbox-%s-%s:latest" % (safe, tree_hash(ROOT / "sandbox", ROOT / "runner"))
         if not await image_exists(self.image):
             log("building sandbox image %s ..." % self.image)
             await docker("build", "-f", str(ROOT / "sandbox" / "Dockerfile"), "--build-arg", "BASE_IMAGE=" + self.d.base_image,
-                         "--build-arg", "UID=%d" % self.uid, "--build-arg", "GID=%d" % self.gid, "-t", self.image, str(ROOT))
+                         "-t", self.image, str(ROOT))
 
     # ------------------------------------------------------------------ network
     async def start_network(self):
@@ -184,6 +220,7 @@ class Sandbox:
         await docker("build", "-t", NFS_IMAGE, str(ROOT / "nfs")) if not await image_exists(NFS_IMAGE) else None
         port, sid = free_port(), self.id
         await docker("run", "-d", "--name", self.nfs_name, "--network", "host", "-e", "NFS_PORT=%d" % port, "-e", "SESSION_ID=" + sid,
+                     "-e", "HOST_UID=%d" % self.uid, "-e", "HOST_GID=%d" % self.gid, "--user", "%d:%d" % (self.uid, self.gid), "--cap-drop", "ALL",
                      "-v", "%s:/sessions/%s/data:rw" % (self.dir, sid), "-v", "%s/.git:/sessions/%s/git:ro" % (self.dir if (self.dir / ".git").exists() else self.tmp / "empty", sid),
                      "-v", "%s:/sessions/%s/stubs:ro" % (self.tmp, sid), "--security-opt", "no-new-privileges", NFS_IMAGE)
         for _ in range(20):
@@ -242,9 +279,13 @@ class Sandbox:
                 except Exception as e:
                     log("WARNING: NFS workspace failed (%s); falling back to a bind mount" % e)
                     await self._rm_nfs()
+            opts, uid_map = ("", []) if mounts else await detect_userns()
+            self.tier = pick_tier(bool(mounts), opts, uid_map, self.uid)
+            su, sg = sandbox_ids(self.uid, self.gid, self.d)
+            self.user = {1: "%d:%d" % (su, sg), 2: "0:0"}.get(self.tier, self.user)
             mounts = mounts or self._bind_mounts()
             d = self.d
-            await docker("run", "-d", "--name", self.name, *net_args, *(["--runtime=runsc"] if use_gvisor else []), *mounts,
+            await docker("run", "-d", "--name", self.name, *net_args, *(["--runtime=runsc"] if use_gvisor else []), *mounts, "--user", self.user,
                          "--workdir", "/workspace", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                          "--security-opt", "seccomp=%s" % (ROOT / "seccomp-sandbox.json"),
                          "--memory", d.memory, "--cpus", str(d.cpus), "--pids-limit", str(d.pids), self.image)
@@ -255,18 +296,34 @@ class Sandbox:
             fmt = '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'
             ips = (await docker("inspect", "--format", fmt, self.name))[1].split()
             self.ip = ips[0]
-            log("sandbox %s up (network: %s, gvisor: %s, nfs: %s, ip %s)" % (self.name, self.network, use_gvisor, bool(self.volumes), self.ip))
+            log("sandbox %s up (network: %s, gvisor: %s, nfs: %s, ip %s, tier: %d%s)" % (
+                self.name, self.network, use_gvisor, bool(self.volumes), self.ip, self.tier,
+                "; container escape lands as the host user" if self.tier in (2, 3) else ""))
+            await self.check_ownership()
             return await self.restart()
         except BaseException:
             await self.stop()
             raise
+
+    async def check_ownership(self):
+        """Warn (never abort) when a file the sandbox creates is not owned by the host user."""
+        probe = "/workspace/.runwild/ownership-probe"
+        rc, _, _ = await docker("exec", "--user", self.user, self.name, "sh", "-c", "mkdir -p /workspace/.runwild && touch " + probe, check=False)
+        try:
+            st = os.stat(self.dir / ".runwild" / "ownership-probe")
+        except OSError:
+            return log("WARNING: ownership probe failed; could not verify workspace file ownership")
+        await docker("exec", "--user", self.user, self.name, "rm", "-f", probe, check=False)
+        if (st.st_uid, st.st_gid) != (self.uid, self.gid):
+            log("WARNING: tier %d: files created in /workspace are owned by %d:%d, not %d:%d. Fix: %s" % (
+                self.tier, st.st_uid, st.st_gid, self.uid, self.gid, FIXES[self.tier] or "check the Docker daemon's user namespace setup"))
 
     async def restart(self) -> RunnerClient:
         """(Re)start the runner process in the running container and connect to it."""
         await self.kill_runner()
         env = dict(os.environ, RUNWILD_TOKEN=self.token)       # `-e NAME` copies it from our env: not in argv
         self.proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", "--user", "%d:%d" % (self.uid, self.gid), "-w", "/workspace", "-e", "RUNWILD_TOKEN",
+            "docker", "exec", "--user", self.user, "-w", "/workspace", "-e", "RUNWILD_TOKEN",
             "-e", "RUNWILD_PORT=%d" % RUNNER_PORT, "-e", "RUNWILD_SOFTTIMEOUT=%s" % self.softtimeout,
             self.name, "/opt/venv/bin/python", "/opt/runwild/kernelrunner.py", env=env,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)

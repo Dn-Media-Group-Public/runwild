@@ -46,6 +46,25 @@ Full detail, the finding-by-finding pentest writeup, and the open caveats:
 [`docs/reference/jail-SECURITY.md`](../reference/jail-SECURITY.md) and
 [`docs/reference/jail-CAVEATS.md`](../reference/jail-CAVEATS.md).
 
+## Sandbox user and workspace ownership
+
+At startup runwild picks the strongest tier the host supports (never refuses over ownership; it logs
+`tier: N` and warns if a probe file in `/workspace` is not owned by the host user):
+
+| Tier | When | Sandbox `--user` | Escape lands as |
+|---|---|---|---|
+| 1. NFS | `nfs` not off, `mount.nfs` present, volume probe works | fixed `sandbox_uid:sandbox_gid` (10001; +1 if equal to the host's) | daemon's container root (unprivileged under `userns-remap`) |
+| 2. Rootless Docker | `docker info` lists `rootless` | `0:0` | host user |
+| 3. `userns-remap` passing the host uid through | `/proc/self/uid_map` maps the host uid to itself | host `uid:gid` | host user |
+| 4. Plain bind mount | none of the above | host `uid:gid` | host root on a plain daemon; remapped uid under an unrelated remap |
+
+In tier 1 `unfsd` runs as the host user (`--user`, `--cap-drop ALL`) and squashes all access to it
+(`anonuid`/`anongid` from `HOST_UID`/`HOST_GID`). Under an unrelated `userns-remap` in tier 4 files get
+the wrong owner: enable `userns-remap` with a `/etc/subuid` layout that maps the host uid to itself, or install `nfs-common`.
+Detection only: runwild never edits daemon config.
+
+See also: [Plan: Host-owned workspace files](../implemented-plans/host-uid-ownership.md)
+
 ## Defaults worth knowing
 
 * **Network modes** (`--network`, fixed per session): `restricted` (default) routes all egress

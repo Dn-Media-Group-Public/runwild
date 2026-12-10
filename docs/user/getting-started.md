@@ -141,6 +141,10 @@ every situation, in both front-ends.
 * **`gvisor "on" but the runsc runtime is not registered with Docker`** - either install
   [gVisor](https://gvisor.dev/docs/user_guide/install/) and register `runsc` with the Docker
   daemon, or drop `--gvisor on` (the default, `auto`, uses it opportunistically and only warns).
+* **"WARNING: tier N: files created in /workspace are owned by ..."** - the Docker daemon's user
+  namespace setup maps the sandbox user to another host uid. Rootless Docker works as is (tier 2); with
+  `userns-remap`, map your host uid to itself in `/etc/subuid` (tier 3) or install `nfs-common` (tier 1).
+  See [security](../architecture/security.md#sandbox-user-and-workspace-ownership).
 * **"WARNING: nfs-common not found" / gVisor-absent warnings** - cosmetic: without them, the
   host's project path is visible inside the sandbox's `/proc/self/mountinfo`. Harmless unless
   that path encodes something sensitive (e.g. your username).

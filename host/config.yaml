@@ -44,6 +44,8 @@ defaults:
   network: restricted
   gvisor: auto
   nfs: auto
+  sandbox_uid: 10001
+  sandbox_gid: 10001
   base_image: ubuntu:latest
   bw_rate: 10mbit
   bw_burst: 1mbit
