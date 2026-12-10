@@ -31,13 +31,14 @@ function reducer(s, ev) {
   }
 }
 
-function Output({ it, grey }) {
+function Output({ it, grey, answers }) {
   if (it.lines) return it.lines.map((l, i) => <span key={i} className={(grey || !l.kept ? GREY_CLASS + " " : "") + (l.stream === "stderr" ? "stderr" : "")}>{l.text}</span>)
-  return it.chunks.filter((c) => MODEL_STREAMS.includes(c[0])).map((c, i) => <span key={i} className={c[0] === "stderr" ? "stderr" : ""}>{c[1]}</span>)
+  return it.chunks.filter((c) => MODEL_STREAMS.includes(c[0])).map((c, i) => <span key={i} className={c[0] === "stderr" ? "stderr" : c[0] === "result" && answers.some((a) => c[1].includes(a)) ? "answer" : ""}>{c[1]}</span>)
 }
 
 function History({ items }) {
   const ref = useRef(), stick = useRef(true)
+  const answers = items.filter((i) => i.type === "ask" && i.answer).map((i) => i.answer)
   const lastBar = items.reduce((a, it, i) => (it.type === "bar" ? i : a), -1)
   useEffect(() => { if (stick.current) ref.current.scrollTop = ref.current.scrollHeight })
   return (
@@ -46,10 +47,9 @@ function History({ items }) {
         const grey = idx < lastBar ? GREY_CLASS : ""
         if (it.type === "cell") {
           const out = it.chunks.map((c) => c[1]).join("")
-          return <div key={it.id} className={grey}>{it.prompt + (it.kind === "python" ? continuation(it.code) : it.code) + "\n"}<Output it={it} grey={!!grey} />{out && !out.endsWith("\n") ? "\n" : ""}{"\n"}</div>
+          return <div key={it.id} className={grey}>{it.prompt + (it.kind === "python" ? continuation(it.code) : it.code) + "\n"}<Output it={it} grey={!!grey} answers={answers} />{out && !out.endsWith("\n") ? "\n" : ""}{"\n"}</div>
         }
         if (it.type === "tell") return <div key={it.id} className={"tell " + grey}>{"human.tell: " + it.text + "\n\n"}</div>
-        if (it.type === "ask") return it.answer == null && !it.cancelled ? null : <div key={it.id} className={grey}><span className="ask">{it.prompt + "> "}</span><span className="answer">{it.cancelled ? "(cancelled)" : it.answer}</span>{"\n\n"}</div>
         if (it.type === "notice") return <div key={it.id} className={"notice " + grey}>{it.text + "\n"}</div>
         if (it.type === "bar") return <div key={it.id}><hr className="clear" />{it.preamble.map((p, i) => <div key={i}>{p.prompt + continuation(p.code) + "\n" + p.chunks.filter((c) => MODEL_STREAMS.includes(c[0])).map((c) => c[1]).join("") + "\n"}</div>)}</div>
         return null

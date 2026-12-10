@@ -13,6 +13,7 @@ def _frag(style, text, grey):
 
 def render_items(items):
     out = []
+    answers = [it["answer"] for it in items if it["type"] == "ask" and it.get("answer")]
     last_bar = max((i for i, it in enumerate(items) if it["type"] == "bar"), default=-1)
     for idx, it in enumerate(items):
         grey = idx < last_bar            # everything above the latest clear() bar
@@ -26,19 +27,12 @@ def render_items(items):
             else:
                 for stream, text in it["chunks"]:
                     if stream in MODEL_STREAMS:
-                        out.append(_frag(STYLE.get(stream, ""), text, grey))
+                        out.append(_frag(STYLE["answer"] if stream == "result" and any(a in text for a in answers) else STYLE.get(stream, ""), text, grey))
             if it["chunks"] and not it["chunks"][-1][1].endswith("\n"):
                 out.append(("", "\n"))
             out.append(("", "\n"))
         elif t == "tell":
             out.append(_frag(STYLE["tell"], "human.tell: " + it["text"] + "\n\n", grey))
-        elif t == "ask":
-            if it.get("answer") is None and not it.get("cancelled"):
-                continue        # pending: shown on the card / prompt, logged when it closes
-            tail = "(cancelled)" if it.get("cancelled") else it["answer"]
-            out.append(_frag(STYLE["ask"], it["prompt"] + "> ", grey))
-            out.append(_frag(STYLE["answer"], tail + "\n", grey))
-            out.append(("", "\n"))
         elif t == "notice":
             out.append(_frag(STYLE["notice"], it["text"] + "\n\n", grey))
         elif t == "bar":
