@@ -140,3 +140,11 @@ def test_interrupt_debug_opens_pdb_and_swallow_bdbquit(r):
     r.call("debug_input", line="q")
     o = r.collect()
     assert "BdbQuit" not in o["stderr"] and o["end"]["params"]["ok"] is True
+
+
+def test_file_tools_read_edit(r, tmp_path):
+    f = tmp_path / "t.txt"
+    f.write_text("hello\n")
+    o = r.run(f"from runwild import Read, Edit; Read({str(f)!r}); Edit({str(f)!r}, 'hello', 'bye')")
+    assert "     1\thello" in o["stdout"] and "has been updated" in o["stdout"]
+    assert f.read_text() == "bye\n"

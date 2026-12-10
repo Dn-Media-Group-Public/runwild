@@ -5,7 +5,7 @@ See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) �
 
 ## Python API in the container (`runner/runwild.py`)
 
-The default preamble imports `human`, `softtimeout`, `clear`. The model learns what they do from
+The default preamble imports `human`, `softtimeout`, `clear`, `Read`, `Edit`, `Write`, `Glob`. The model learns what they do from
 their names and `help(...)`.
 
 | Name | Meaning |
@@ -14,7 +14,18 @@ their names and `help(...)`.
 | `human.tell(text)` | Show `text` to the human. Returns immediately; awaiting the result is optional. |
 | `clear()` | Start the visible transcript afresh (preamble copy + this cell). Takes effect when the cell ends. Variables, imports and the execution counter are kept. |
 | `softtimeout(seconds)` / `softtimeout(None)` | Seconds a cell may run before IPython's debugger (`ipdb> `) opens; `None` turns it off. Lasts until called again. Default from `config.json` (120). |
+| `Read(file_path, offset=None, limit=None)` | Prints the file `cat -n` style (1-based `offset`, `limit` lines, default 2000; long lines cut). Returns `None`. Records the file's `(mtime, size)`; partial reads count. Raises `FileNotFoundError("File does not exist.")` / `ValueError` for binary files. |
+| `Edit(file_path, old_string, new_string, replace_all=False)` | Exact-string replace (straight/curly quotes equivalent); prints `The file … has been updated.` + a `cat -n` snippet. Raises `ValueError` with Claude Code's wording if not found, not unique without `replace_all`, or unchanged. Keeps CRLF. |
+| `Write(file_path, content)` | Creates (with parent dirs) or overwrites a file. Prints a message. Returns `None`. |
+| `Glob(pattern, path=None) -> list[str]` | Absolute paths, newest first; `**` supported; not `.gitignore`-aware. |
 | `HumanInterrupt` | Exception; `str(exc)` is the human's message. Distinct from `BdbQuit` (`q` in the debugger). |
+
+`Edit`, and `Write` over an existing file, raise `File has not been read yet…` unless the file was `Read`
+first, and `File has been modified since read…` if its mtime/size changed since. The state lives in the
+kernel (survives `clear()` and compaction, lost on kernel restart). Paths may be relative (to the
+kernel's cwd) or `~`-prefixed.
+
+See also: [Plan: File tools](../implemented-plans/file-tools.md)
 
 At the `ipdb> ` prompt the model's reply is sent to the debugger instead of being executed:
 `c` continues (timer re-arms), `q` aborts the cell (`BdbQuit`; for an async cell `CancelledError`).

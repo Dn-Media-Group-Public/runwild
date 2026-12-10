@@ -13,7 +13,7 @@ HOME = Path(os.environ.get("RUNWILD_HOME", "~/.runwild")).expanduser()
 CONFIG_PATH = HOME / "config.json"
 TOKENS_PATH = HOME / "tokens.json"
 
-DEFAULT_PREAMBLE = ['from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")']
+DEFAULT_PREAMBLE = ['from runwild import human, softtimeout, clear, Read, Edit, Write, Glob; await human.ask("What would you like help with?")']
 
 SYSTEM_PROMPT = (
     "You are the operator of a Python REPL (IPython). The user message is the session transcript so far, "

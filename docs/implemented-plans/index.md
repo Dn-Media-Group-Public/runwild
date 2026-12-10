@@ -5,3 +5,4 @@
 - [Workspace venv](workspace-venv.md) — writable, always-active virtualenv in `/workspace/.runwild/venv` for model-installed packages.
 - [Terminal garble fix](terminal-garble-fix.md) — sidebar fg, prompt in the right column, display sanitiser for history.
 - [Ctrl-C pdb](ctrl-c-pdb.md) — `Debug (D)` at the pause prompt: human-driven pdb; patched `pdb`/`breakpoint()`.
+- [File tools](file-tools.md) — `Read`/`Edit`/`Write`/`Glob` in the model's Python library, with a stale-read guard.

@@ -6,17 +6,21 @@
 * ``clear()``      - start the visible transcript afresh (kernel state is kept)
 * ``softtimeout``  - set how long a cell may run before a debugger opens
 * ``HumanInterrupt`` - raised in your cell when the human interrupts it
+* ``Read/Edit/Write/Glob`` - file tools modelled on Claude Code's; Read/Edit/Write print
+  their result, errors are raised. Edit/Write on an existing file need a prior Read.
 
 Everything starting with an underscore is plumbing used by kernelrunner.py.
 """
 import asyncio
+import glob as _glob
 import itertools
+import os
 import queue
 import signal
 import sys
 import threading
 
-__all__ = ["human", "clear", "softtimeout", "HumanInterrupt"]
+__all__ = ["human", "clear", "softtimeout", "HumanInterrupt", "Read", "Edit", "Write", "Glob"]
 
 
 class HumanInterrupt(Exception):
@@ -311,3 +315,142 @@ def _trim_handler_frames(tb):
             break
         prev, t = t, t.tb_next
     return tb
+
+
+# ---------------------------------------------------------------------------
+# file tools (modelled on Claude Code's Read / Edit / Write / Glob)
+# ---------------------------------------------------------------------------
+_read_state = {}   # realpath -> (mtime_ns, size); lives in the kernel
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def _real(file_path):
+    return os.path.realpath(os.path.abspath(os.path.expanduser(str(file_path))))
+
+
+def _stamp(rp):
+    st = os.stat(rp)
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _load(rp):
+    """Return (text with LF newlines, file used CRLF)."""
+    if not os.path.exists(rp):
+        raise FileNotFoundError("File does not exist.")
+    with open(rp, "rb") as f:
+        raw = f.read()
+    if b"\0" in raw[:8192]:
+        raise ValueError("File appears to be binary and cannot be read as text. Use a Python library for images/PDFs/binary data.")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("File appears to be binary and cannot be read as text. Use a Python library for images/PDFs/binary data.") from None
+    crlf = "\r\n" in text
+    return text.replace("\r\n", "\n"), crlf
+
+
+def _save(rp, text, crlf):
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    with open(rp, "wb") as f:   # in place: keeps mode/ownership
+        f.write(text.encode("utf-8"))
+    _read_state[rp] = _stamp(rp)
+
+
+def _guard(rp):
+    if rp not in _read_state:
+        raise ValueError("File has not been read yet. Read it first before writing to it.")
+    if _read_state[rp] != _stamp(rp):
+        raise ValueError("File has been modified since read, either by the user or by a linter. Read it again before attempting to write it.")
+
+
+def _numbered(lines, start):
+    out = []
+    for i, line in enumerate(lines, start):
+        if len(line) > 2000:
+            line = line[:2000] + f"... [{len(line) - 2000} chars truncated]"
+        out.append(f"{i:>6}\t{line}")
+    return "\n".join(out)
+
+
+def Read(file_path, offset=None, limit=None):
+    """Print a file with line numbers (cat -n style). offset = 1-based first line, limit = line count (default 2000)."""
+    rp = _real(file_path)
+    text, _ = _load(rp)
+    _read_state[rp] = _stamp(rp)
+    if not text:
+        print("Warning: the file exists but is empty.")
+        return
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    a = max(1, offset or 1)
+    b = min(len(lines), a - 1 + (limit or 2000))
+    print(_numbered(lines[a - 1:b], a))
+    if a > 1 or b < len(lines):
+        print(f"[showing lines {a}-{b} of {len(lines)}; use offset/limit to read more]")
+
+
+def Edit(file_path, old_string, new_string, replace_all=False):
+    """Replace old_string with new_string in a file you have Read. old_string must be unique unless replace_all=True."""
+    rp = _real(file_path)
+    if old_string == new_string:
+        raise ValueError("No changes to make: old_string and new_string are exactly the same.")
+    if not old_string:
+        raise ValueError("old_string must not be empty; use Write to create a file.")
+    if os.path.exists(rp):
+        _guard(rp)
+    text, crlf = _load(rp)
+    old = old_string.replace("\r\n", "\n")
+    new = new_string.replace("\r\n", "\n")
+    hay, needle = text.translate(_QUOTES), old.translate(_QUOTES)   # same length: indices line up
+    n = hay.count(needle)
+    if n == 0:
+        raise ValueError("String to replace not found in file.")
+    if n > 1 and not replace_all:
+        raise ValueError(f"Found {n} matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. To replace only one occurrence, please provide more context to uniquely identify the instance.")
+    out, pos, first = [], 0, None
+    while (i := hay.find(needle, pos)) >= 0:
+        out += [text[pos:i], new]
+        first = len("".join(out)) - len(new) if first is None else first
+        pos = i + len(needle)
+        if not replace_all:
+            break
+    out.append(text[pos:])
+    result = "".join(out)
+    _save(rp, result, crlf)
+    line = result.count("\n", 0, first)   # 0-based line of first change
+    lines = result.split("\n")
+    end = line + new.count("\n")
+    lo, hi = max(0, line - 4), min(len(lines), end + 5)
+    print(f"The file {file_path} has been updated. Here's the result of running `cat -n` on a snippet of the edited file:")
+    print(_numbered(lines[lo:hi], lo + 1))
+
+
+def Write(file_path, content):
+    """Create or overwrite a file. Overwriting needs a prior Read of the file."""
+    rp = _real(file_path)
+    existed = os.path.exists(rp)
+    crlf = False
+    if existed:
+        _guard(rp)
+        try:
+            crlf = _load(rp)[1]
+        except ValueError:
+            pass
+    else:
+        os.makedirs(os.path.dirname(rp), exist_ok=True)
+    _save(rp, content.replace("\r\n", "\n"), crlf)
+    if not existed:
+        print(f"File created successfully at: {file_path}")
+    else:
+        print(f"The file {file_path} has been updated. Here's the result of running `cat -n` on a snippet of the edited file:")
+        print(_numbered(content.split("\n")[:10], 1))
+
+
+def Glob(pattern, path=None):
+    """Return absolute paths matching a glob pattern (supports **), newest first."""
+    base = _real(path) if path else os.getcwd()
+    hits = _glob.glob(os.path.join(base, os.path.expanduser(pattern)), recursive=True)
+    hits = [h for h in hits if os.path.isfile(h)]
+    return sorted(hits, key=lambda h: os.stat(h).st_mtime, reverse=True)

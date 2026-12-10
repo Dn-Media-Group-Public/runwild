@@ -77,13 +77,23 @@ from the system bashrc) for shells that reset `PATH`.
 
 See also: [Plan: Workspace venv](../implemented-plans/workspace-venv.md)
 
+## File tools
+
+`Read`/`Edit`/`Write`/`Glob` in `runner/runwild.py` mirror Claude Code's tools (names, parameters,
+messages, errors) so trained behaviour transfers. They are plain library code: no runner/host/RPC
+changes. A module-global `_read_state` (`realpath -> (mtime_ns, size)`) implements the stale-read
+guard; it lives in the kernel, so `clear()` and compaction do not touch it and a kernel restart
+forgets it (the model re-`Read`s).
+
+See also: [Plan: File tools](../implemented-plans/file-tools.md)
+
 ## Transcript (`host/transcript.py`)
 
 The model sees an IPython session as alternating chat messages: assistant = the code the model
 wrote (echoed `In [n]:` / `...:` prompts and markdown fences are stripped before running, `strip_fence` in `host/loop.py`; the `system_prompt` config option asks the model not to emit them), user
 = output + the next prompt (`In [n+1]: `, or `ipdb> `). The first user message holds the
 **preamble cells** (the "system prompt": real cells, default
-`from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")`),
+`from runwild import human, softtimeout, clear, Read, Edit, Write, Glob; await human.ask("What would you like help with?")`),
 pinned, never compacted. Multi-line inputs are rendered with `   ...: ` continuation prompts.
 Human cells (Python mode), the preamble and loop-generated cells appear inside the user
 message as ordinary `In [n]:` entries. `tell`/`ask`/answers are UI-only, never in the transcript.
