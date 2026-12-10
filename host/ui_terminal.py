@@ -148,7 +148,7 @@ class TerminalUI:
         if m == "debug":
             return "ipdb> "
         if m == "idle":
-            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt, Shift+Enter/Ctrl-J for newline) "
+            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting on %s; Ctrl-C to interrupt) " % self.chat.state
         return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P) / Debug (D)> ",
                 "pause_msg": "Message to the model (Shift+Enter/Ctrl-J for newline)> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",
@@ -249,6 +249,12 @@ class TerminalUI:
                     self.chat.exit()
                 else:
                     self._enter("pause")
+
+        # "(waiting...)" is a status line, not a prompt: no history recall there
+        for key in ("up", "down", "c-r"):
+            @kb.add(key, filter=Condition(lambda: self.mode == "idle" and not self.chat.asks))
+            def _(e):
+                pass
 
         @kb.add("up", filter=m("settings"))
         def _(e):
