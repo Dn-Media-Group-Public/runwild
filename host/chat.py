@@ -101,6 +101,11 @@ class Chat:
         self._status()
 
     def cell_output(self, e, stream, text):
+        # hard cap: stream the head live, buffer the rest; cell_close prints marker + tail
+        if e.cap is not None and not e.pinned:
+            seen = e.item["seen"] = e.item.get("seen", 0) + len(text)
+            if seen > e.cap * self.agent.t.head_frac:
+                return
         ch = e.item["chunks"]
         if ch and ch[-1][0] == stream:
             ch[-1][1] += text
@@ -109,6 +114,15 @@ class Chat:
         self.emit({"ev": "append", "id": e.item["id"], "stream": stream, "text": text})
 
     def cell_close(self, e):
+        if e.cap is not None and not e.pinned and e.raw_len() > e.cap:
+            ch = []
+            for s, l in self.agent.t.display_lines(e):
+                if ch and ch[-1][0] == s:
+                    ch[-1][1] += l
+                else:
+                    ch.append([s, l])
+            e.item["chunks"] = ch
+            self.emit({"ev": "item", "item": e.item})
         self.shell_busy = False
         self._status()
 
@@ -134,9 +148,10 @@ class Chat:
         """After a compaction event: tell the UIs which output lines the model no longer sees."""
         from .transcript import truncate
         for e in entries:
-            flags, _ = truncate(e.lines(), e.cap, transcript.head_frac)
+            shown = transcript.display_lines(e)
+            flags, _ = truncate(shown, e.cap, transcript.head_frac)
             it = e.item
-            it["lines"] = [{"stream": s, "text": l, "kept": k} for (s, l), k in zip(e.lines(), flags)]
+            it["lines"] = [{"stream": s, "text": l, "kept": k} for (s, l), k in zip(shown, flags)]
             self.emit({"ev": "item", "item": it})
         self.usage["compactions"] = transcript.compactions
         self._status()

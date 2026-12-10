@@ -81,7 +81,10 @@ entries and each entry's `cap`.
 * Goal: protect the provider's prefix cache. A message's rendering changes only at **compaction
   events**, which re-cap many messages at once; between events the rendering is append-only. Caps
   only shrink.
-* Event: `cap_i = max(floor, k·f(age_i))`, `f(age) = 1/(1+age/h)`; `k` by bisection so the
+* **Hard cap**: every non-pinned output starts with `cap = c = max(floor, max_output_fraction·L·chars_per_token)`,
+  so no output exceeds `c` from creation; the same capped text goes to the model and the UI.
+  See also: [Plan: Per-output hard cap](../implemented-plans/output-hard-cap.md)
+* Event: `cap_i = min(c, max(floor, k·f(age_i)))`, `f(age) = 1/(1+age/h)`; `k` by bisection so the
   transcript reaches the low-water mark `L`. Triggers: size over `H` (hysteresis), or the cache
   being cold (idle gap) and size over `H_idle`. If code and prompts alone exceed `L`, outputs
   drop to the floor and the human is told to use `clear()`.

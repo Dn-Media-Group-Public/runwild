@@ -109,34 +109,39 @@ def continuation(code: str) -> str:
 # ---------------------------------------------------------------------------
 # allocator
 # ---------------------------------------------------------------------------
-def allocate(raw_lens, ages, budget, h=5.0, floor=200):
-    """cap_i = max(floor, k*f(age_i)), f(age)=1/(1+age/h); k found by bisection so that
-    sum(min(len_i, cap_i)) reaches budget. Returns (caps, fits); fits=False if even all
-    floors exceed the budget."""
+def allocate(raw_lens, ages, budget, h=10.0, floor=200, ceiling=None):
+    """cap_i = min(ceiling, max(floor, k*f(age_i))), f(age)=1/(1+age/h); k found by bisection so that
+    sum(min(len_i, cap_i)) reaches budget (k is a scale and may exceed the ceiling). Returns
+    (caps, fits); fits=False if even all floors exceed the budget. Everything fits -> every cap is
+    the ceiling (None without one)."""
+    c = float("inf") if ceiling is None else max(ceiling, floor)
     def total(k):
-        return sum(min(n, max(floor, k / (1 + a / h))) for n, a in zip(raw_lens, ages))
+        return sum(min(n, min(c, max(floor, k / (1 + a / h)))) for n, a in zip(raw_lens, ages))
     if total(0) > budget:
         return [floor] * len(raw_lens), False
     lo, hi = 0.0, float(max(raw_lens, default=0) * (1 + max(ages, default=0) / h) + 1)
     if total(hi) <= budget:
-        return [None] * len(raw_lens), True
+        return [None if ceiling is None else int(c)] * len(raw_lens), True
     for _ in range(60):
         mid = (lo + hi) / 2
         lo, hi = (mid, hi) if total(mid) <= budget else (lo, mid)
-    return [max(floor, int(lo / (1 + a / h))) for a in ages], True
+    return [int(min(c, max(floor, lo / (1 + a / h)))) for a in ages], True
 
 
 class Transcript:
-    def __init__(self, head_frac=0.3):
+    def __init__(self, head_frac=0.3, ceiling=None):
         self.entries: list[Entry] = []
         self.window_start = 0          # first entry visible after the last clear()
         self.head_frac = head_frac
+        self.ceiling = ceiling         # hard per-output cap, set on every new non-pinned entry
         self.next_prompt = "In [1]: "
         self.compactions = 0
 
     # ------------------------------------------------------------------ building
     def new_entry(self, **kw) -> Entry:
         e = Entry(id=len(self.entries), **kw)
+        if not e.pinned and e.kind != "banner" and e.cap is None:
+            e.cap = self.ceiling
         self.entries.append(e)
         return e
 
@@ -153,6 +158,22 @@ class Transcript:
         cap = None if e.pinned else e.cap
         _, text = truncate(e.lines(), cap, self.head_frac)
         return text
+
+    def display_lines(self, e: Entry):
+        """What the UI shows for ``e`` under the hard cap: [(stream, line)], marker lines as stdout."""
+        lines = e.lines()
+        flags, _ = truncate(lines, self.ceiling, self.head_frac)
+        out, gap_n, gap_c = [], 0, 0
+        for (s, l), k in zip(lines, flags):
+            if k:
+                if gap_n:
+                    out.append(("stdout", "[... %d lines, %d chars truncated ...]\n" % (gap_n, gap_c))); gap_n = gap_c = 0
+                out.append((s, l))
+            else:
+                gap_n += 1; gap_c += len(l)
+        if gap_n:
+            out.append(("stdout", "[... %d lines, %d chars truncated ...]\n" % (gap_n, gap_c)))
+        return out
 
     def _output_block(self, e):
         t = self.output_text(e)
@@ -181,7 +202,7 @@ class Transcript:
         return sum(len(m["content"]) for m in self.render())
 
     # ------------------------------------------------------------------ compaction
-    def compact(self, target_chars, h=5.0, floor=200):
+    def compact(self, target_chars, h=10.0, floor=200):
         """A compaction event: lower the caps so the rendering fits ``target_chars``.
         Returns (fits, changed entries)."""
         ents = [e for e in self.visible() if not e.pinned]
@@ -194,7 +215,7 @@ class Transcript:
             e.chunks = c
         ages = [len(ents) - 1 - i for i in range(len(ents))]
         lens = [e.raw_len() for e in ents]
-        caps, fits = allocate(lens, ages, target_chars - fixed, h, floor)
+        caps, fits = allocate(lens, ages, target_chars - fixed, h, floor, self.ceiling)
         changed = []
         for e, new, n in zip(ents, caps, lens):
             if new is None or n <= new:

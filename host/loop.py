@@ -52,7 +52,8 @@ class Agent:
         self.cfg, self.chat, self.llm, self.session, self.tokens = cfg, chat, llm, session, tokens
         self.log = log or HistoryLog()
         chat.agent = self
-        self.t = Transcript(cfg.compaction.head_fraction)
+        cc = cfg.compaction   # ceiling c: never below floor
+        self.t = Transcript(cc.head_fraction, max(cc.floor, int(cc.max_output_fraction * cc.low_tokens * cc.chars_per_token)))
         self.client = None
         self.epoch = 0
         self.n = 1                       # next execution count

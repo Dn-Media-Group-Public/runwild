@@ -69,7 +69,7 @@ Typed definition and JSON Schema: `host/config.py` (`Config.schema()`). `llm.mod
 | `softtimeout` | default soft-timeout seconds (0 = off) |
 | `system_prompt` | system message sent with every next-cell model call (default: reply with only code, no prose/fences/prompts; `""` = none) |
 | `preamble` | list of Python cells run before the first LLM round |
-| `compaction` | `high_tokens` (H), `low_tokens` (L), `idle_high_tokens`, `idle_seconds`, `h`, `floor`, `head_fraction`, `chars_per_token` |
+| `compaction` | `high_tokens` (H), `low_tokens` (L), `idle_high_tokens`, `idle_seconds`, `h` (default 10), `max_output_fraction` (default 1/8; hard per-output cap as a fraction of L), `floor`, `head_fraction`, `chars_per_token` |
 | `summarizer` | `hard_limit_tokens`, `chunk_tokens`, `prompt` |
 | `retry` | `max_attempts`, `base_delay`, `max_delay` |
 | `defaults` | per-session defaults: `network`, `gvisor`, `nfs`, `base_image`, bandwidth, ports, `memory`, `cpus`, `pids` |

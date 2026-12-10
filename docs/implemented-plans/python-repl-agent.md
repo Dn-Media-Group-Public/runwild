@@ -108,6 +108,7 @@ available, seccomp profile).
   through `softtimeout(seconds)` / `softtimeout(None)` (question 18).
 
 ### 6. Output truncation and compaction — *Decided*
+See also: [Plan: Per-output hard cap](output-hard-cap.md)
 - Raw, untruncated history is kept on the host. The full value of any output
   stays in the kernel (`Out[n]`, `_`).
 - Large outputs are middle-truncated (30% head / 70% tail, on line boundaries,

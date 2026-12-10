@@ -15,6 +15,8 @@ A single object in the host process; both UIs drive it with plain calls, there i
   `run_python(code)`, `end_python`, `choose('retry'|'exit')`, `update_settings`, `exit`.
 * `items` is the raw, full, append-only history pane (cells, `tell`, `ask`+answer, notices,
   `clear()` bars). With no UI attached `tell`s accumulate and asks wait.
+* Output shows the hard-capped text (head streamed live, then marker and tail at cell end); the full
+  output is only in `Out[n]` / host history. See also: [Plan: Per-output hard cap](../implemented-plans/output-hard-cap.md)
 * After a compaction event each affected cell item gets `lines: [{stream, text, kept}]`; UIs grey
   the lines the model no longer sees. Everything above the last bar is grey too.
 

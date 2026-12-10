@@ -83,3 +83,20 @@ def test_clear_window_keeps_preamble():
 
 def test_continuation_and_banner():
     assert continuation("a\nb\nc") == "a\n   ...: b\n   ...: c"
+
+
+def test_allocate_ceiling():
+    caps, fits = allocate([10000] * 10, list(range(9, -1, -1)), 30000, h=5, floor=200, ceiling=1500)
+    assert fits and max(caps) <= 1500 and caps[-1] >= caps[0] >= 200
+    caps, fits = allocate([10000] * 3, [2, 1, 0], 10**9, ceiling=1500)
+    assert fits and caps == [1500] * 3
+
+
+def test_hard_cap_at_creation():
+    t = Transcript(ceiling=3000)
+    e = t.new_entry(epoch=1, kind="python", author="model", code="x", prompt="In [1]: ", n=1)
+    e.add("stdout", ("y" * 99 + "\n") * 10000)       # 1M chars
+    assert e.cap == 3000
+    assert len(t.output_text(e)) <= 3100 and "truncated" in t.output_text(e)
+    ui = "".join(l for _, l in t.display_lines(e))
+    assert ui == t.output_text(e)
