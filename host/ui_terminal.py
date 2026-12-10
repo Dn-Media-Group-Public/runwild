@@ -91,7 +91,7 @@ class TerminalUI:
     def _prompt(self):
         m, s = self.mode, self.chat.status()
         if m == "idle":
-            return "MESSAGE> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
+            return s["asks"][0]["prompt"] + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
         return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P)> ",
                 "pause_msg": "Message to the model> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",

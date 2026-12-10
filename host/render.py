@@ -33,9 +33,11 @@ def render_items(items):
         elif t == "tell":
             out.append(_frag(STYLE["tell"], "human.tell: " + it["text"] + "\n\n", grey))
         elif t == "ask":
-            out.append(_frag(STYLE["ask"], "human.ask: " + it["prompt"] + ("  (cancelled)" if it.get("cancelled") else "") + "\n", grey))
-            if it.get("answer") is not None:
-                out.append(_frag(STYLE["answer"], "> " + it["answer"] + "\n", grey))
+            if it.get("answer") is None and not it.get("cancelled"):
+                continue        # pending: shown on the card / prompt, logged when it closes
+            tail = "(cancelled)" if it.get("cancelled") else it["answer"]
+            out.append(_frag(STYLE["ask"], it["prompt"] + "> ", grey))
+            out.append(_frag(STYLE["answer"], tail + "\n", grey))
             out.append(("", "\n"))
         elif t == "notice":
             out.append(_frag(STYLE["notice"], it["text"] + "\n\n", grey))

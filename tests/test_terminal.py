@@ -32,7 +32,7 @@ def test_keys_drive_ask_pause_interrupt_and_python_mode():
             uitask = asyncio.ensure_future(ui.run())
             atask = asyncio.ensure_future(agent.run())
             await wait_for(lambda: chat.asks)
-            assert ui._prompt() == "MESSAGE> "
+            assert ui._prompt().endswith("> ")
             inp.send_text("do it\r")
             await wait_for(lambda: agent.phase == "runner" and agent.n >= 3)
             inp.send_text("\x03")                                   # Ctrl-C -> pause prompt, loop held

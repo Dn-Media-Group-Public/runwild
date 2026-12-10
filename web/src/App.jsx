@@ -49,7 +49,7 @@ function History({ items }) {
           return <div key={it.id} className={grey}>{it.prompt + (it.kind === "python" ? continuation(it.code) : it.code) + "\n"}<Output it={it} grey={!!grey} />{out && !out.endsWith("\n") ? "\n" : ""}{"\n"}</div>
         }
         if (it.type === "tell") return <div key={it.id} className={"tell " + grey}>{"human.tell: " + it.text + "\n\n"}</div>
-        if (it.type === "ask") return <div key={it.id} className={grey}><div className="ask">{"human.ask: " + it.prompt + (it.cancelled ? "  (cancelled)" : "")}</div>{it.answer != null && <div className="answer">{"> " + it.answer}</div>}{"\n"}</div>
+        if (it.type === "ask") return it.answer == null && !it.cancelled ? null : <div key={it.id} className={grey}><span className="ask">{it.prompt + "> "}</span><span className="answer">{it.cancelled ? "(cancelled)" : it.answer}</span>{"\n\n"}</div>
         if (it.type === "notice") return <div key={it.id} className={"notice " + grey}>{it.text + "\n"}</div>
         if (it.type === "bar") return <div key={it.id}><hr className="clear" />{it.preamble.map((p, i) => <div key={i}>{p.prompt + continuation(p.code) + "\n" + p.chunks.filter((c) => MODEL_STREAMS.includes(c[0])).map((c) => c[1]).join("") + "\n"}</div>)}</div>
         return null
