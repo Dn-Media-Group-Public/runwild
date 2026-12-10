@@ -21,7 +21,7 @@ class FakeAgent:
 
 
 def setup():
-    cfg = Config.model_validate({"llm": {"model": "m", "auth": {"api_key": "sekret"}}})
+    cfg = Config.build({"llm": {"model": "m", "auth": {"api_key": "sekret"}}})
     chat = Chat(cfg)
     chat.agent = FakeAgent()
     return chat, TestClient(make_app(chat, TOKEN, 1234), base_url="http://127.0.0.1:1234")

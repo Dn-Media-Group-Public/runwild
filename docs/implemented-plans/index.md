@@ -7,3 +7,4 @@
 - [Ctrl-C pdb](ctrl-c-pdb.md) — `Debug (D)` at the pause prompt: human-driven pdb; patched `pdb`/`breakpoint()`.
 - [File tools](file-tools.md) — `Read`/`Edit`/`Write`/`Glob` in the model's Python library, with a stale-read guard.
 - [Edit history](edit-history.md) — arrow/Ctrl-R recall and newline entry in all text prompts, shared on-disk store.
+- [System prompt and config](system-prompt-and-config.md) — packaged `config.json` defaults, project-local override, preamble shows CLAUDE.md/AGENTS.md.

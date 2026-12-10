@@ -71,15 +71,18 @@ their defaults (`defaults.*`).
 
 ## `~/.runwild/config.json`
 
-Typed definition and JSON Schema: `host/config.py` (`Config.schema()`). `llm.model` is required
-(no default). Main sections:
+Typed definition and JSON Schema: `host/config.py` (`Config.schema()`); the models have no defaults.
+Every default lives in the packaged `host/config.json` (prompts included). Layers, lowest first:
+packaged defaults, `~/.runwild/config.json` (required), optional `./.runwild/config.json` (cwd at
+startup). Deep merge: dicts merge recursively, lists and scalars are replaced (a local `preamble`
+replaces the global one). `llm.model` has no default and must come from a user file. Main sections:
 
 | Key | Contents |
 |---|---|
 | `llm` | `base_url`, `model`, `auth` (`mode`: `api_key` / `client_credentials` / `dcr`, `api_key`, `issuer`, `token_url`, `client_id`, `client_secret`, `scope`) |
 | `softtimeout` | default soft-timeout seconds (0 = off) |
 | `system_prompt` | system message sent with every next-cell model call (default: reply with only code, no prose/fences/prompts; `""` = none) |
-| `preamble` | list of Python cells run before the first LLM round |
+| `preamble` | list of Python cells run before the first LLM round. Default: import the tools and `clear()`; `Read` `CLAUDE.md` / `AGENTS.md` from the cwd if present; `human.ask(...)`. A custom preamble does not read them unless it includes equivalent cells |
 | `compaction` | `high_tokens` (H), `low_tokens` (L), `idle_high_tokens`, `idle_seconds`, `h` (default 10), `max_output_fraction` (default 1/8; hard per-output cap as a fraction of L), `floor`, `head_fraction`, `chars_per_token` |
 | `summarizer` | `hard_limit_tokens`, `chunk_tokens`, `prompt` |
 | `retry` | `max_attempts`, `base_delay`, `max_delay` |
@@ -88,6 +91,8 @@ Typed definition and JSON Schema: `host/config.py` (`Config.schema()`). `llm.mod
 `~/.runwild/tokens.json` (0600): access/refresh tokens and the DCR registration, shared between
 instances. `~/.runwild/sessions/*/history.jsonl`: raw history (audit; not for resume). Set
 `RUNWILD_HOME` to relocate the directory.
+
+See also: [Plan: System prompt and config](../implemented-plans/system-prompt-and-config.md)
 
 ## Web UI HTTP API (`host/ui_web.py`)
 

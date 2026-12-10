@@ -92,9 +92,9 @@ See also: [Plan: File tools](../implemented-plans/file-tools.md)
 The model sees an IPython session as alternating chat messages: assistant = the code the model
 wrote (echoed `In [n]:` / `...:` prompts and markdown fences are stripped before running, `strip_fence` in `host/loop.py`; the `system_prompt` config option asks the model not to emit them), user
 = output + the next prompt (`In [n+1]: `, or `ipdb> `). The first user message holds the
-**preamble cells** (the "system prompt": real cells, default
-`from runwild import human, softtimeout, clear, Read, Edit, Write, Glob; await human.ask("What would you like help with?")`),
-pinned, never compacted. Multi-line inputs are rendered with `   ...: ` continuation prompts.
+**preamble cells** (the "system prompt": real cells, default: import the tools and `clear()`;
+`Read("CLAUDE.md")` / `Read("AGENTS.md")` if they exist in the cwd, in a later cell so the output survives the clear;
+then `human.ask("What would you like help with?")`), pinned, never compacted. See also: [Plan: System prompt and config](../implemented-plans/system-prompt-and-config.md). Multi-line inputs are rendered with `   ...: ` continuation prompts.
 Human cells (Python mode), the preamble and loop-generated cells appear inside the user
 message as ordinary `In [n]:` entries. `tell`/`ask`/answers are UI-only, never in the transcript.
 

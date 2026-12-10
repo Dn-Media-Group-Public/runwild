@@ -27,7 +27,7 @@ class FakeLLM:
 
 
 def make(replies, softtimeout="120", **cfgextra):
-    cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE, **cfgextra})
+    cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE, **cfgextra})
     chat = Chat(cfg)
     session = LocalSession(softtimeout)
     llm = FakeLLM(replies)

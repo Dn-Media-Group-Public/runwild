@@ -17,7 +17,7 @@ def test_session_in_container(network):
     subprocess.run("git init -q . && echo hi > a.txt && git add . && git -c user.email=a@b -c user.name=x commit -qm i", shell=True, cwd=ws, check=True)
     probe = "import subprocess; print(subprocess.run('curl -sS -m 10 -o /dev/null -w %{http_code} https://example.com; curl -sS -m 4 http://10.0.0.1/', shell=True, capture_output=True, text=True))"
     async def go():
-        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE})
         chat = Chat(cfg, network=network)
         sb = Sandbox(ws, Defaults(), network=network, nfs="off")
         llm = FakeLLM(["import os\nprint(os.getuid(), os.getcwd())", "open('.git/x', 'w')", "open('new.txt', 'w').write('ok')",
@@ -53,7 +53,7 @@ def test_nfs_workspace_hides_host_path():
     ws = tempfile.mkdtemp(prefix="hostpathmarker")
     subprocess.run("git init -q . && echo hi > a.txt", shell=True, cwd=ws, check=True)
     async def go():
-        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE})
         chat = Chat(cfg, network="none")
         sb = Sandbox(ws, Defaults(), network="none", nfs="on")
         llm = FakeLLM(["open('w.txt', 'w').write('ok')", "open('.git/x', 'w')",

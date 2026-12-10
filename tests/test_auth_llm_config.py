@@ -69,7 +69,7 @@ def server():
 
 
 def cfg(server, model="m", **auth):
-    return Config.model_validate({"llm": {"base_url": server + "/v1", "model": model, "auth": auth}})
+    return Config.build({"llm": {"base_url": server + "/v1", "model": model, "auth": auth}})
 
 
 def test_llm_success_usage_and_errors(server):
@@ -135,4 +135,19 @@ def test_config_update_saves_and_keeps_secrets(tmp_path):
     assert c.softtimeout == 120
     assert "model" in Config.schema()["$defs"]["LLM"]["required"]
     with pytest.raises(Exception):
-        Config.model_validate({"llm": {}})                        # model: required, no default in code
+        Config.build({"llm": {}})                        # model: required, no default in code
+
+
+def test_config_layering(tmp_path, monkeypatch):
+    g = tmp_path / "g.json"
+    g.write_text(json.dumps({"llm": {"model": "m", "auth": {"api_key": "sekret"}}, "softtimeout": 7}))
+    monkeypatch.chdir(tmp_path)
+    c = Config.load(g)
+    assert c._path == g and c.compaction.high_tokens == 150_000 and "CLAUDE.md" in c.preamble[1]
+    c.update({"softtimeout": 8}); assert json.loads(g.read_text())["llm"]["auth"]["api_key"] == "sekret"
+    loc = tmp_path / ".runwild" / "config.json"; loc.parent.mkdir(); loc.write_text(json.dumps({"llm": {"model": "x"}}))
+    c = Config.load(g)
+    assert c._path == loc and c.llm.model == "x" and c.llm.auth.api_key == "sekret" and c.softtimeout == 8
+    c.update({"softtimeout": 9, "llm": {"auth": {"api_key": ""}}})
+    assert json.loads(loc.read_text()) == {"llm": {"model": "x"}, "softtimeout": 9}     # diff only, no secret
+    assert json.loads(g.read_text())["softtimeout"] == 8

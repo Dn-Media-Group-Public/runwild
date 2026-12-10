@@ -64,7 +64,9 @@ F12 (terminal) / sidebar button (web), from every state. A schema-driven editor 
 Terminal: tree form (`host/settings_form.py`) with inline edit, list add/delete, multi-line
 strings (Ctrl-S saves), model name completion from the endpoint's `/models`. Web: `@rjsf/core`
 with a model datalist. Secrets are `writeOnly`: masked, replaced only by typing a new value. Edits apply
-immediately and are written to `config.json`. Fixed per session (network, gVisor, NFS, workspace,
+immediately and are written to the local `./.runwild/config.json` if it exists (only keys that differ from the
+global config, so secrets are never copied there), otherwise to `~/.runwild/config.json`. The editor never creates a
+local file. See also: [Plan: System prompt and config](../implemented-plans/system-prompt-and-config.md). Fixed per session (network, gVisor, NFS, workspace,
 container limits) are not editable here. A preamble edit applies at the next kernel restart.
 
 ## Terminal (`host/ui_terminal.py`)

@@ -1,9 +1,10 @@
-"""``~/.runwild/config.json``: one typed definition -> defaults, validation, JSON Schema for the
-settings editors. Secrets are ``writeOnly`` (shown masked, replaced only by typing a new value)."""
+"""Config: packaged ``config.json`` (all defaults) < ``~/.runwild/config.json`` < ``./.runwild/config.json``.
+One typed definition -> validation and JSON Schema for the settings editors. Secrets are ``writeOnly`` (shown masked, replaced only by typing a new value)."""
 from __future__ import annotations
 
 import json
 import os
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -13,119 +14,125 @@ HOME = Path(os.environ.get("RUNWILD_HOME", "~/.runwild")).expanduser()
 CONFIG_PATH = HOME / "config.json"
 TOKENS_PATH = HOME / "tokens.json"
 
-DEFAULT_PREAMBLE = ['from runwild import human, softtimeout, clear, Read, Edit, Write, Glob; await human.ask("What would you like help with?")']
-
-SYSTEM_PROMPT = (
-    "You are the operator of a Python REPL (IPython). The user message is the session transcript so far, "
-    "ending with the next input prompt. Reply with only the Python code for that next cell: no prose, "
-    "no markdown fences, and no `In [n]:` or `...:` prompts. Top-level `await` works. "
-    "Talk to the human with the functions in the transcript, not in plain text.")
-
-SUMMARY_PROMPT = (
-    "You are summarizing the work done so far in a Python REPL session so that work can continue "
-    "after the history is cleared. The history is an IPython transcript. Write what the human wanted, "
-    "what has been done, files and variables that matter, what failed, and what remains. "
-    "Be concrete (names, paths, numbers). Reply with the summary text only.")
-
-
 def secret(**kw):
     return Field(json_schema_extra={"writeOnly": True}, **kw)
 
 
 class Auth(BaseModel):
-    mode: Literal["api_key", "client_credentials", "dcr"] = Field(
-        "api_key", description="api_key: static key. client_credentials: OAuth2 client id+secret, no human. "
+    mode: Literal["api_key", "client_credentials", "dcr"] = Field(description="api_key: static key. client_credentials: OAuth2 client id+secret, no human. "
                                "dcr: OAuth2 dynamic client registration + browser login.")
-    api_key: str = secret(default="", description="Static API key (mode api_key).")
-    issuer: str = Field("", description="OAuth2 issuer URL; endpoints are discovered from it (client_credentials, dcr).")
-    token_url: str = Field("", description="Token endpoint; overrides discovery (client_credentials).")
-    client_id: str = Field("", description="client_credentials: client id.")
-    client_secret: str = secret(default="", description="client_credentials: client secret.")
-    scope: str = Field("", description="OAuth2 scope, space separated.")
+    api_key: str = secret(description="Static API key (mode api_key).")
+    issuer: str = Field(description="OAuth2 issuer URL; endpoints are discovered from it (client_credentials, dcr).")
+    token_url: str = Field(description="Token endpoint; overrides discovery (client_credentials).")
+    client_id: str = Field(description="client_credentials: client id.")
+    client_secret: str = secret(description="client_credentials: client secret.")
+    scope: str = Field(description="OAuth2 scope, space separated.")
 
 
 class LLM(BaseModel):
-    base_url: str = Field("https://api.openai.com/v1", description="OpenAI-compatible API base URL.")
+    base_url: str = Field(description="OpenAI-compatible API base URL.")
     model: str = Field(description="Model name (required, no default).")
-    auth: Auth = Auth()
+    auth: Auth
 
 
 class Compaction(BaseModel):
-    high_tokens: int = Field(150_000, description="H: compact when the transcript passes this many tokens.")
-    low_tokens: int = Field(60_000, description="L: compact down to this many tokens.")
-    idle_high_tokens: int = Field(80_000, description="H_idle: compact when the provider cache is cold and over this.")
-    idle_seconds: float = Field(300, description="Gap since the last LLM call after which the cache counts as cold.")
-    h: float = Field(10, description="Half-life, in cells, of the age function 1/(1+age/h).")
-    max_output_fraction: float = Field(0.125, description="No single output may exceed this fraction of L (hard cap, applied when the output is produced).")
-    floor: int = Field(200, description="Minimum chars kept of any output.")
-    head_fraction: float = Field(0.3, description="Share of a truncated output kept from its start (rest from its end).")
-    chars_per_token: float = Field(4, description="Token estimate: chars / this.")
+    high_tokens: int = Field(description="H: compact when the transcript passes this many tokens.")
+    low_tokens: int = Field(description="L: compact down to this many tokens.")
+    idle_high_tokens: int = Field(description="H_idle: compact when the provider cache is cold and over this.")
+    idle_seconds: float = Field(description="Gap since the last LLM call after which the cache counts as cold.")
+    h: float = Field(description="Half-life, in cells, of the age function 1/(1+age/h).")
+    max_output_fraction: float = Field(description="No single output may exceed this fraction of L (hard cap, applied when the output is produced).")
+    floor: int = Field(description="Minimum chars kept of any output.")
+    head_fraction: float = Field(description="Share of a truncated output kept from its start (rest from its end).")
+    chars_per_token: float = Field(description="Token estimate: chars / this.")
 
 
 class Summarizer(BaseModel):
-    hard_limit_tokens: int = Field(200_000, description="If the transcript cannot be compacted below this, force a clear() with a summary.")
-    chunk_tokens: int = Field(100_000, description="Summarization is chunked, oldest first, in pieces of this size.")
-    prompt: str = Field(SUMMARY_PROMPT, description="Instruction for the summarizing LLM call.")
+    hard_limit_tokens: int = Field(description="If the transcript cannot be compacted below this, force a clear() with a summary.")
+    chunk_tokens: int = Field(description="Summarization is chunked, oldest first, in pieces of this size.")
+    prompt: str = Field(description="Instruction for the summarizing LLM call.")
 
 
 class Retry(BaseModel):
-    max_attempts: int = Field(6, description="429 / 5xx / network errors: retries before asking the human.")
-    base_delay: float = 2.0
-    max_delay: float = 60.0
+    max_attempts: int = Field(description="429 / 5xx / network errors: retries before asking the human.")
+    base_delay: float
+    max_delay: float
 
 
 class Defaults(BaseModel):
     """Fixed per session: only defaults here; CLI flags set the real value at start."""
-    network: Literal["restricted", "unrestricted", "none"] = "restricted"
-    gvisor: Literal["auto", "on", "off"] = "auto"
-    nfs: Literal["auto", "on", "off"] = "auto"
-    base_image: str = "ubuntu:latest"
-    bw_rate: str = "10mbit"
-    bw_burst: str = "1mbit"
-    bw_latency: str = "100ms"
-    allowed_ports: str = "80,443"
-    blocked_ports: str = ""
-    memory: str = "2g"
-    cpus: float = 2
-    pids: int = 512
+    network: Literal["restricted", "unrestricted", "none"]
+    gvisor: Literal["auto", "on", "off"]
+    nfs: Literal["auto", "on", "off"]
+    base_image: str
+    bw_rate: str
+    bw_burst: str
+    bw_latency: str
+    allowed_ports: str
+    blocked_ports: str
+    memory: str
+    cpus: float
+    pids: int
 
 
 class Config(BaseModel):
     llm: LLM
-    softtimeout: float = Field(120, description="Seconds a cell runs before the debugger opens (0 = off). Model can change it with softtimeout().")
-    system_prompt: str = Field(SYSTEM_PROMPT, description="System message for every model call that produces the next cell ('' = none).")
-    preamble: list[str] = Field(DEFAULT_PREAMBLE, description="Python cells run before the first LLM round (the 'system prompt'). Applies at next kernel restart.")
-    compaction: Compaction = Compaction()
-    summarizer: Summarizer = Summarizer()
-    retry: Retry = Retry()
-    defaults: Defaults = Defaults()
+    softtimeout: float = Field(description="Seconds a cell runs before the debugger opens (0 = off). Model can change it with softtimeout().")
+    system_prompt: str = Field(description="System message for every model call that produces the next cell ('' = none).")
+    preamble: list[str] = Field(description="Python cells run before the first LLM round (the 'system prompt'). Applies at next kernel restart.")
+    compaction: Compaction
+    summarizer: Summarizer
+    retry: Retry
+    defaults: Defaults
     _path: Path | None = PrivateAttr(default=None)
+    _global: dict | None = PrivateAttr(default=None)   # packaged+global, set when saving to a local file
+
+    @staticmethod
+    def packaged() -> dict:
+        return json.loads(resources.files("host").joinpath("config.json").read_text())
+
+    @classmethod
+    def build(cls, *layers: dict) -> "Config":
+        """Validate packaged defaults deep-merged with the given layers (lowest first)."""
+        d = cls.packaged()
+        for l in layers:
+            d = deep_merge(d, l)
+        return cls.model_validate(d)
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "Config":
         if not path.exists():
             raise SystemExit('%s not found. Create it, e.g.:\n{"llm": {"model": "gpt-4.1", "auth": {"api_key": "sk-..."}}}' % path)
-        cfg = cls.model_validate_json(path.read_text())
-        cfg._path = path
+        base = deep_merge(cls.packaged(), json.loads(path.read_text()))
+        local = Path.cwd() / ".runwild" / "config.json"          # resolved now, not at import
+        if local.exists() and local.resolve() != path.resolve():
+            cfg = cls.model_validate(deep_merge(base, json.loads(local.read_text())))
+            cfg._path, cfg._global = local, cls.model_validate(base).model_dump()
+        else:
+            cfg = cls.model_validate(base)
+            cfg._path = path
         return cfg
 
     def save(self, path: Path | None = None):
         path = path or self._path or CONFIG_PATH
+        data = self.model_dump()
+        if self._global is not None and path == self._path:      # project file: only what differs from global
+            data = _diff(self._global, data)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write(self.model_dump_json(indent=2))
+            json.dump(data, f, indent=2)
         os.replace(tmp, path)
 
     def update(self, new: dict) -> None:
         """Apply a settings edit (full or partial JSON) immediately, in place."""
-        merged = _merge(self.model_dump(), new)
+        merged = deep_merge(self.model_dump(), new, skip_empty_secrets=True)
         fresh = Config.model_validate(merged)       # raises ValidationError, nothing applied
         for name in Config.model_fields:
             setattr(self, name, getattr(fresh, name))
         if self._path:
-            self.save()          # config.json is what the editors edit
+            self.save()          # the editors edit the local file if there is one, else the global one
 
     def public_json(self) -> dict:
         """For the editors: secrets are blanked (writeOnly)."""
@@ -139,13 +146,25 @@ class Config(BaseModel):
         return Config.model_json_schema()
 
 
-def _merge(a, b):
+def deep_merge(a, b, skip_empty_secrets=False):
+    """Dicts merge recursively; lists and scalars in b replace. An empty secret in an editor edit means "unchanged"."""
     if isinstance(a, dict) and isinstance(b, dict):
         out = dict(a)
         for k, v in b.items():
-            # an empty secret means "unchanged"
-            if k in ("api_key", "client_secret") and v == "":
+            if skip_empty_secrets and k in ("api_key", "client_secret") and v == "":
                 continue
-            out[k] = _merge(a.get(k), v)
+            out[k] = deep_merge(a.get(k), v, skip_empty_secrets)
         return out
     return b
+
+
+def _diff(base, new):
+    """Leaf keys of ``new`` that differ from ``base``, as a nested dict."""
+    out = {}
+    for k, v in new.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            if d := _diff(base[k], v):
+                out[k] = d
+        elif base.get(k) != v:
+            out[k] = v
+    return out

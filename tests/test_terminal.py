@@ -20,7 +20,7 @@ async def wait_for(cond, t=20):
 
 def test_keys_drive_ask_pause_interrupt_and_python_mode():
     async def go():
-        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE})
         chat = Chat(cfg)
         async def slow(messages):
             await asyncio.sleep(1.5)       # an LLM call that is in flight when the human presses Ctrl-C
@@ -74,7 +74,7 @@ def test_keys_drive_ask_pause_interrupt_and_python_mode():
 def test_decision_prompt_shows_error_and_survives_settings():
     from host.llm import UnknownLLMError
     async def go():
-        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE})
         chat = Chat(cfg)
         llm = FakeLLM([UnknownLLMError("boom: model not found"), "print('recovered')"])
         agent = Agent(cfg, chat, llm, LocalSession(), log=HistoryLog(tempfile.mkdtemp()))
@@ -107,7 +107,7 @@ def test_display_clean_strips_ansi_resolves_cr_expands_tabs():
 
 def test_debug_key_drives_a_running_cells_pdb():
     async def go():
-        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        cfg = Config.build({"llm": {"model": "m"}, "preamble": PRE})
         chat = Chat(cfg)
         llm = FakeLLM(["import time\nfor i in range(200): time.sleep(0.1)\nprint('fin')"])
         agent = Agent(cfg, chat, llm, LocalSession("0"), log=HistoryLog(tempfile.mkdtemp()))
@@ -137,7 +137,7 @@ def test_history_recall_ctrl_r_and_newline(tmp_path):
     PromptHistory._instances = {k: PromptHistory(k, tmp_path) for k in ("ask", "python")}
     PromptHistory.get("ask").append("older one")
     async def go():
-        chat = Chat(Config.model_validate({"llm": {"model": "m"}, "preamble": PRE}))
+        chat = Chat(Config.build({"llm": {"model": "m"}, "preamble": PRE}))
         got = []
         chat.answer = lambda id, text: got.append(text)
         chat.ask_added(1, "q?")
