@@ -11,7 +11,7 @@ NFS_PORT="${NFS_PORT:-2049}"
 SESSION_ID="${SESSION_ID:-default}"
 SDIR="/sessions/${SESSION_ID}"
 case "${HOST_UID}${HOST_GID}" in ""|*[!0-9]*) echo "HOST_UID/HOST_GID must be integers" >&2; exit 1;; esac
-printf "${SDIR}/data  0.0.0.0/0(rw,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  > /etc/exports
-printf "${SDIR}/git   0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  >> /etc/exports
-printf "${SDIR}/stubs 0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n" >> /etc/exports
-exec unfsd -d -p -e /etc/exports -n "${NFS_PORT}" -m "${NFS_PORT}" -t
+printf "${SDIR}/data  0.0.0.0/0(rw,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  > /tmp/exports
+printf "${SDIR}/git   0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n"  >> /tmp/exports
+printf "${SDIR}/stubs 0.0.0.0/0(ro,all_squash,anonuid=${HOST_UID},anongid=${HOST_GID},insecure)\n" >> /tmp/exports
+exec unfsd -d -p -e /tmp/exports -n "${NFS_PORT}" -m "${NFS_PORT}" -t

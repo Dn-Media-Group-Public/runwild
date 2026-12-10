@@ -24,7 +24,6 @@ from .rpc import RunnerClient
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER_PORT = 7777
 PROXY_IMAGE = "runwild-sandbox-proxy:latest"
-NFS_IMAGE = "runwild-sandbox-nfs:latest"
 PORT_LIST_RE = re.compile(r"^(\d{1,5})(,\d{1,5})*$")
 PREFIX = "runwild-sandbox"
 
@@ -217,19 +216,21 @@ class Sandbox:
 
     async def nfs_mounts(self):
         """unfs3 helper + NFS volumes: mountinfo inside the sandbox shows an NFS server, not the host path."""
-        await docker("build", "-t", NFS_IMAGE, str(ROOT / "nfs")) if not await image_exists(NFS_IMAGE) else None
+        img = "runwild-sandbox-nfs:%s" % tree_hash(ROOT / "nfs")
+        await docker("build", "-t", img, str(ROOT / "nfs")) if not await image_exists(img) else None
         port, sid = free_port(), self.id
         await docker("run", "-d", "--name", self.nfs_name, "--network", "host", "-e", "NFS_PORT=%d" % port, "-e", "SESSION_ID=" + sid,
                      "-e", "HOST_UID=%d" % self.uid, "-e", "HOST_GID=%d" % self.gid, "--user", "%d:%d" % (self.uid, self.gid), "--cap-drop", "ALL",
                      "-v", "%s:/sessions/%s/data:rw" % (self.dir, sid), "-v", "%s/.git:/sessions/%s/git:ro" % (self.dir if (self.dir / ".git").exists() else self.tmp / "empty", sid),
-                     "-v", "%s:/sessions/%s/stubs:ro" % (self.tmp, sid), "--security-opt", "no-new-privileges", NFS_IMAGE)
+                     "-v", "%s:/sessions/%s/stubs:ro" % (self.tmp, sid), "--security-opt", "no-new-privileges", img)
         for _ in range(20):
             try:
                 _, w = await asyncio.open_connection("127.0.0.1", port); w.close(); break
             except OSError:
                 await asyncio.sleep(0.5)
         else:
-            raise RuntimeError("NFS helper did not start on port %d" % port)
+            _, o, e = await docker("logs", self.nfs_name, check=False); logs = o + e
+            raise RuntimeError("NFS helper did not start on port %d: %s" % (port, logs.strip()[-300:]))
 
         async def vol(name, device, ro):
             opts = "addr=127.0.0.1,port=%d,mountport=%d,nfsvers=3,nolock,soft,%s" % (port, port, "ro" if ro else "rw")
