@@ -130,3 +130,32 @@ def test_debug_key_drives_a_running_cells_pdb():
             assert "ipdb> p i >= 0" in "".join(m["content"] for m in agent.t.render())
             atask.cancel(); uitask.cancel(); await agent.session.stop()
     asyncio.run(go())
+
+
+def test_history_recall_ctrl_r_and_newline(tmp_path):
+    from host.prompt_history import PromptHistory
+    PromptHistory._instances = {k: PromptHistory(k, tmp_path) for k in ("ask", "python")}
+    PromptHistory.get("ask").append("older one")
+    async def go():
+        chat = Chat(Config.model_validate({"llm": {"model": "m"}, "preamble": PRE}))
+        got = []
+        chat.answer = lambda id, text: got.append(text)
+        chat.ask_added(1, "q?")
+        with create_pipe_input() as inp:
+            ui = TerminalUI(chat, input=inp, output=DummyOutput())
+            t = asyncio.ensure_future(ui.run())
+            await asyncio.sleep(0.2)
+            inp.send_text("first\r"); await wait_for(lambda: got == ["first"])
+            chat.ask_added(2, "q2?")
+            inp.send_text("\x12older\r"); await wait_for(lambda: ui.input.text == "older one")   # Ctrl-R finds the persisted entry
+            assert not ui.app.layout.is_searching and len(got) == 1                           # Enter accepted the search, didn't submit
+            ui.input.buffer.reset(); ui.app.invalidate(); await asyncio.sleep(0.3)      # a render reloads the history
+            inp.send_text("\x1b[A"); await wait_for(lambda: ui.input.text == "first")
+            ui.input.text = ""
+            inp.send_text("a\x1b[13;2ub\x0ac")                                                # Shift+Enter, Ctrl-J: newlines, no submit
+            await wait_for(lambda: ui.input.text == "a\nb\nc")
+            assert len(got) == 1 and PromptHistory.get("ask").list() == ["older one", "first"]
+            ui.mode = "python"                                                                # separate kind
+            assert ui.input.buffer.history.ph is PromptHistory.get("python")
+            t.cancel()
+    asyncio.run(go())

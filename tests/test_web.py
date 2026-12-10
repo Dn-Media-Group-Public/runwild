@@ -74,3 +74,15 @@ def test_settings_endpoint_hides_secrets_and_fixed_per_session():
     assert chat.cfg.llm.auth.api_key == "sekret"                               # empty secret = unchanged
     assert c.post("/api/settings", json={"softtimeout": "abc"}).status_code == 422
     assert c.post("/api/check_complete", json={"code": "def f():\n"}).json()["status"] == "incomplete"
+
+
+def test_history_endpoints(tmp_path):
+    from host.prompt_history import PromptHistory
+    PromptHistory._instances = {k: PromptHistory(k, tmp_path) for k in ("ask", "python")}
+    chat, c = setup()
+    c.get("/api/settings?token=" + TOKEN)
+    assert c.post("/api/history/ask", json={"text": "hi\nthere"}).json() == {}
+    c.post("/api/history/python", json={"text": "1+1"})
+    assert c.get("/api/history/ask").json() == {"entries": ["hi\nthere"]}
+    assert c.get("/api/history/python").json() == {"entries": ["1+1"]}
+    assert c.get("/api/history/nope").status_code == 404 and c.post("/api/history/nope", json={"text": "x"}).status_code == 404

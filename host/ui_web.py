@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import ValidationError
 
 from .config import Config
+from .prompt_history import KINDS, PromptHistory
 
 DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 COOKIE = "runwild_token"
@@ -104,6 +105,19 @@ def make_app(chat, token, port):
         code = (await request.json())["code"]
         status, indent = TransformerManager().check_complete(code)
         return {"status": status, "indent": indent or 0}
+
+    @app.get("/api/history/{kind}")
+    async def get_history(kind: str):
+        if kind not in KINDS:
+            raise HTTPException(404)
+        return {"entries": PromptHistory.get(kind).list()}
+
+    @app.post("/api/history/{kind}")
+    async def post_history(kind: str, request: Request):
+        if kind not in KINDS:
+            raise HTTPException(404)
+        PromptHistory.get(kind).append(str((await request.json()).get("text", "")))
+        return {}
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):

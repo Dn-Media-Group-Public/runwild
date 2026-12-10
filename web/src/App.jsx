@@ -1,6 +1,7 @@
 import React, { useEffect, useReducer, useRef, useState } from "react"
 import Form from "@rjsf/core"
 import validator from "@rjsf/validator-ajv8"
+import { useHistory } from "./useHistory"
 
 const GREY_CLASS = "grey"
 const continuation = (code) => code.split("\n").map((l, i) => (i ? "   ...: " + l : l)).join("\n")
@@ -92,7 +93,8 @@ function Sidebar({ st, minimized, openAsk, send, onSettings }) {
 }
 
 function PauseCard({ st, send }) {
-  const [step, setStep] = useState("choose"), [kind, setKind] = useState(null), [msg, setMsg] = useState("")
+  const [step, setStep] = useState("choose"), [kind, setKind] = useState(null), [msg, setMsg] = useState(""), h = useHistory("ask")
+  const sendMsg = () => { h.commit(msg); send({ cmd: "interrupt", kind, message: msg }) }
   const key = (e) => {
     if (e.key === "Escape") send({ cmd: "resume" })
     else if (step === "choose") { const k = e.key.toLowerCase(); if (k === "i") pick("immediate"); else if (k === "e") pick("deferred"); else if (k === "p") python(); else if (k === "d") send({ cmd: "debug" }) }
@@ -105,38 +107,38 @@ function PauseCard({ st, send }) {
       {step === "choose" && <>Interrupt immediately <button onClick={() => pick("immediate")}>(I)</button> / at end of turn <button onClick={() => pick("deferred")}>(E)</button> / run Python <button onClick={python}>(P)</button> / Debug <button onClick={() => send({ cmd: "debug" })}>(D)</button> <button onClick={() => send({ cmd: "resume" })}>Cancel (ESC)</button></>}
       {step === "when" && <>Start Python immediately <button onClick={() => send({ cmd: "begin_python", immediate: true })}>(I)</button> / at end of turn <button onClick={() => send({ cmd: "begin_python", immediate: false })}>(E)</button></>}
       {step === "msg" && <><div>Message to the model ({kind === "immediate" ? "now" : "at the next cell"}):</div>
-        <textarea autoFocus rows={3} value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") send({ cmd: "resume" }); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send({ cmd: "interrupt", kind, message: msg }) } }} />
-        <button onClick={() => send({ cmd: "interrupt", kind, message: msg })}>Send</button></>}
+        {h.bar}<textarea autoFocus rows={3} value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (h.key(e, msg, setMsg)) return; if (e.key === "Escape") send({ cmd: "resume" }); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMsg() } }} />
+        <button onClick={sendMsg}>Send</button></>}
     </div>
   )
 }
 
 function AskCard({ ask, send, minimize }) {
-  const [text, setText] = useState("")
-  const go = () => { send({ cmd: "answer", id: ask.id, text }); setText("") }
+  const [text, setText] = useState(""), h = useHistory("ask")
+  const go = () => { h.commit(text); send({ cmd: "answer", id: ask.id, text }); setText("") }
   return (
     <div className="card">
       <span className="min" onClick={minimize}>—</span>
       <div className="ask">{ask.prompt}</div>
-      <textarea autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go() } }} />
+      {h.bar}<textarea autoFocus rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (h.key(e, text, setText)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go() } }} />
       <button onClick={go}>Send</button>
     </div>
   )
 }
 
 function PythonCard({ st, send, token }) {
-  const [text, setText] = useState("")
+  const [text, setText] = useState(""), h = useHistory("python")
   const busy = st.running
   const run = async () => {
     if (!text.trim()) return
     const r = await fetch("/api/check_complete", { method: "POST", body: JSON.stringify({ code: text }) }).then((x) => x.json())
-    if (r.status === "incomplete") setText(text + "\n" + " ".repeat(r.indent)); else { send({ cmd: "run_python", code: text }); setText("") }
+    if (r.status === "incomplete") setText(text + "\n" + " ".repeat(r.indent)); else { h.commit(text); send({ cmd: "run_python", code: text }); setText("") }
   }
   return (
     <div className="card" onKeyDown={(e) => { if (e.key === "Escape") send({ cmd: "end_python" }); if (e.key === "c" && e.ctrlKey && busy) send({ cmd: "interrupt_cell" }) }}>
       <div>Python mode — Enter runs (multi-line like IPython), ESC hands control back to the model. <button onClick={() => send({ cmd: "end_python" })}>Leave</button></div>
       <div>In [{st.facts.n}]:</div>
-      <textarea autoFocus rows={3} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); run() } }} />
+      {h.bar}<textarea autoFocus rows={3} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (h.key(e, text, setText)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); run() } }} />
       {busy && <button className="danger" onClick={() => send({ cmd: "interrupt_cell" })}>Interrupt cell</button>}
     </div>
   )

@@ -12,23 +12,47 @@ import time
 from prompt_toolkit.application import Application
 from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.data_structures import Point
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition, is_searching
+from prompt_toolkit.history import History, InMemoryHistory
+from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.search import stop_search
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.layout import ConditionalContainer, Dimension, FormattedTextControl, HSplit, Layout, VSplit, Window
-from prompt_toolkit.widgets import TextArea
+from prompt_toolkit.widgets import SearchToolbar, TextArea
 from pydantic import ValidationError
 
 from . import settings_form as sf
 from .config import Config
+from .prompt_history import PromptHistory
 from .render import render_items
 
 SIDEBAR_W = 34
+# Shift+Enter as sent by kitty / xterm (CSI-u, modifyOtherKeys) behaves like Ctrl-J: a newline in the free-text boxes.
+# prompt_toolkit has no "s-enter" key; plain terminals can't tell Shift+Enter from Enter, Ctrl-J always works.
+ANSI_SEQUENCES["\x1b[13;2u"] = ANSI_SEQUENCES["\x1b[27;2;13~"] = Keys.ControlJ
+HISTORY_KIND = {"idle": "ask", "pause_msg": "ask", "python": "python"}      # modes with recall; others (edit, debug, ...) have none
+
+
+class _PTHistory(History):
+    """prompt_toolkit view of a shared PromptHistory (which stays the source of truth)."""
+    def __init__(self, ph):
+        super().__init__()
+        self.ph = ph
+
+    def load_history_strings(self):
+        return reversed(self.ph.list())
+
+    def store_string(self, string):
+        self.ph.append(string)
 
 
 class TerminalUI:
     def __init__(self, chat, input=None, output=None):
         self.chat = chat
+        self._mode, self._hkind = "idle", "-"
         self.mode = "idle"            # idle | pause | pause_msg | python_when | python | python_busy | debug | decision | exit | settings | edit
         self.pending_kind = None      # 'immediate' | 'deferred' while asking for the interrupt message
         self.stash = ""
@@ -41,7 +65,8 @@ class TerminalUI:
         self.msg = ""                 # one-line message above the prompt
         self._tm = None
 
-        self.input = TextArea(height=Dimension(min=1, max=8), prompt=self._prompt, multiline=True,
+        self.search = SearchToolbar()         # Ctrl-R incremental search; invisible unless searching
+        self.input = TextArea(search_field=self.search, height=Dimension(min=1, max=8), prompt=self._prompt, multiline=True,
                               get_line_prefix=lambda n, w: "   ...: " if n > 0 and self.mode in ("python", "edit") else "",
                               read_only=Condition(lambda: self.mode in ("pause", "python_when", "decision", "exit", "python_busy", "settings")
                                                   or (self.mode == "idle" and not self.chat.asks)),
@@ -52,9 +77,30 @@ class TerminalUI:
                               get_vertical_scroll=lambda w: self.scroll or 0)      # following the tail: restart from 0, the cursor scrolls minimally
         self.sidebar = Window(FormattedTextControl(self._sidebar_text), width=SIDEBAR_W, style="bg:#202020 fg:#d0d0d0")
         self.message = Window(FormattedTextControl(lambda: [("fg:ansiyellow", self.msg)]), height=lambda: 1 if self.msg else 0)
-        layout = Layout(VSplit([self.sidebar, Window(width=1, char="│"), HSplit([self.history, self.message, self.input])]), focused_element=self.input)
+        layout = Layout(VSplit([self.sidebar, Window(width=1, char="│"), HSplit([self.history, self.message, self.search, self.input])]), focused_element=self.input)
         self.app = Application(layout=layout, key_bindings=self._bindings(), full_screen=True, input=input, output=output, mouse_support=False)
         self.app.ttimeoutlen = 0.15       # short escape timeout: ESC vs Alt-key
+        self.mode = self._mode            # attach the history now that the input exists
+
+    @property
+    def mode(self):
+        return self._mode
+
+    @mode.setter
+    def mode(self, m):
+        self._mode = m
+        kind = HISTORY_KIND.get(m)
+        inp = getattr(self, "input", None)
+        if inp is not None and kind != self._hkind:      # switch which history the up/down/Ctrl-R recall draws on
+            self._hkind = kind
+            b = inp.buffer
+            b.history = _PTHistory(PromptHistory.get(kind)) if kind else InMemoryHistory()
+            b.reset(Document(b.text, len(b.text)))
+
+    def _remember(self, text):
+        b = self.input.buffer
+        b.history.append_string(text)
+        b.reset(Document(b.text, len(b.text)))      # working lines must include the new entry
 
     # ------------------------------------------------------------------ rendering
     def _lines(self):
@@ -102,9 +148,9 @@ class TerminalUI:
         if m == "debug":
             return "ipdb> "
         if m == "idle":
-            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
+            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt, Shift+Enter/Ctrl-J for newline) "
         return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P) / Debug (D)> ",
-                "pause_msg": "Message to the model> ",
+                "pause_msg": "Message to the model (Shift+Enter/Ctrl-J for newline)> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",
                 "python": "In [%d]: " % s["facts"]["n"], "python_busy": "",
                 "decision": "Retry (R) / Switch model (S) / Exit (X)> ",
@@ -131,7 +177,7 @@ class TerminalUI:
     # ------------------------------------------------------------------ keys
     def _bindings(self):
         kb = KeyBindings()
-        m = lambda *modes: Condition(lambda: self.mode in modes)
+        m = lambda *modes: Condition(lambda: self.mode in modes) & ~is_searching      # Enter etc. belong to a running Ctrl-R search
 
         @kb.add("c-c")
         def _(e):
@@ -145,7 +191,9 @@ class TerminalUI:
 
         @kb.add("escape", eager=True)
         def _(e):
-            if self.mode in ("pause", "pause_msg", "python_when"):
+            if self.app.layout.is_searching:
+                stop_search()
+            elif self.mode in ("pause", "pause_msg", "python_when"):
                 self._leave_pause(resume=True)
             elif self.mode == "exit":
                 self._enter("pause")
@@ -234,15 +282,21 @@ class TerminalUI:
         def _(e):
             self._commit_edit()
 
+        @kb.add("c-j", filter=m("idle", "pause_msg"))
+        def _(e):
+            e.current_buffer.insert_text("\n")
+
         @kb.add("enter", filter=m("idle", "pause_msg", "python", "edit", "debug"))
         def _(e):
             text = self.input.text
             if self.mode == "idle":
                 s = self.chat.status()
                 if s["asks"]:
+                    self._remember(text)
                     self.input.text = ""
                     self.chat.answer(s["asks"][0]["id"], text)
             elif self.mode == "pause_msg":
+                self._remember(text)
                 self.input.text = ""
                 kind = self.pending_kind
                 self.mode = "idle"
@@ -329,6 +383,7 @@ class TerminalUI:
             return
         if not text.strip():
             return
+        self._remember(text)
         self.input.text = ""
         self.mode = "python_busy"
 

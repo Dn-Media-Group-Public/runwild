@@ -86,3 +86,20 @@ browser is opened at start-up, otherwise the URL is printed. Asks are cards with
 minimized asks live in the sidebar. Reloading the tab rebuilds the view from `snapshot()`. Build
 the frontend with `npm --prefix web install && npm --prefix web run build` (output `web/dist`).
 Text output only.
+
+## Prompt history (`host/prompt_history.py`)
+
+Two recall kinds, shared by both UIs: `ask` (ask answers and the pause "message to the model") and
+`python` (Python-mode cells); settings/debug inputs have none. One global store per kind,
+`~/.runwild/history/<kind>.jsonl` (`{"t", "text"}` per line), loaded once per process, consecutive
+duplicates and blanks dropped, capped at 2000 entries (file rewritten when it passes twice that);
+disk errors are swallowed (fire-and-forget). Unrelated to the per-session audit `HistoryLog`.
+
+* Terminal: `_PTHistory` adapts it to `prompt_toolkit`; the input buffer's history follows the mode.
+  Up/Down recall (from the first/last line of a multi-line buffer), Ctrl-R incremental search via a
+  `SearchToolbar`. Newline in the free-text boxes: Ctrl-J, or Shift+Enter on terminals that send it
+  distinguishably (kitty/CSI-u, xterm modifyOtherKeys; plain terminals send a bare Enter).
+* Web: `GET`/`POST /api/history/<kind>`; `web/src/useHistory.jsx` does Up/Down (caret on first/last
+  line) and Ctrl-R (a `(reverse-i-search)` line above the textarea). Shift+Enter inserts a newline.
+
+See also: [Plan: Edit history](../implemented-plans/edit-history.md)
