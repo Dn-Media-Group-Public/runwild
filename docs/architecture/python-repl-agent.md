@@ -5,7 +5,8 @@ Python and is executed; everything the model reads is IPython-style output. The 
 the human through `human` (`await human.ask(...)`, `human.tell(...)`).
 
 See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
-[Human UX](human-ux.md) · [API reference](../api/python-repl-agent.md)
+[Human UX](human-ux.md) · [Security](security.md) · [API reference](../api/python-repl-agent.md) ·
+[Getting started](../user/getting-started.md)
 
 ## Process split
 

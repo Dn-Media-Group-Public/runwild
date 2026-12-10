@@ -1,7 +1,8 @@
 # Human UX: `Chat` and the two front-ends
 
 See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
-[Architecture](python-repl-agent.md) · [API reference](../api/python-repl-agent.md)
+[Architecture](python-repl-agent.md) · [API reference](../api/python-repl-agent.md) ·
+[Getting started](../user/getting-started.md)
 
 `runwild` (terminal, default) or `runwild --web` (FastAPI + React). One UI per run.
 

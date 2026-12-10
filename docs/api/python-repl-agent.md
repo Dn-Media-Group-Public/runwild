@@ -1,7 +1,8 @@
 # Python-REPL agent: API reference
 
 See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) ·
-[Architecture](../architecture/python-repl-agent.md) · [Human UX](../architecture/human-ux.md)
+[Architecture](../architecture/python-repl-agent.md) · [Human UX](../architecture/human-ux.md) ·
+[Getting started](../user/getting-started.md)
 
 ## Python API in the container (`runner/runwild.py`)
 
