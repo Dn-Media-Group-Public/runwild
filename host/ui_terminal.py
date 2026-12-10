@@ -14,6 +14,7 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.layout import ConditionalContainer, Dimension, FormattedTextControl, HSplit, Layout, VSplit, Window
 from prompt_toolkit.widgets import TextArea
 from pydantic import ValidationError
@@ -45,9 +46,12 @@ class TerminalUI:
                               read_only=Condition(lambda: self.mode in ("pause", "python_when", "decision", "exit", "python_busy", "settings")
                                                   or (self.mode == "idle" and not self.chat.asks)),
                               wrap_lines=True)
-        self.history = Window(FormattedTextControl(self._history_text, get_cursor_position=self._cursor), wrap_lines=True, always_hide_cursor=True)
+        # exactly as tall as its content (capped by the screen), so the prompt sits right under the last line
+        self.history = Window(FormattedTextControl(self._history_text, get_cursor_position=self._cursor), wrap_lines=True, always_hide_cursor=True,
+                              height=lambda: Dimension(min=1, preferred=self._rows_used(), max=self._rows_used()),
+                              get_vertical_scroll=lambda w: self.scroll or 0)      # following the tail: restart from 0, the cursor scrolls minimally
         self.sidebar = Window(FormattedTextControl(self._sidebar_text), width=SIDEBAR_W, style="bg:#202020 fg:#d0d0d0")
-        self.message = Window(FormattedTextControl(lambda: [("fg:ansiyellow", self.msg)]), height=1)
+        self.message = Window(FormattedTextControl(lambda: [("fg:ansiyellow", self.msg)]), height=lambda: 1 if self.msg else 0)
         layout = Layout(VSplit([self.sidebar, Window(width=1, char="│"), HSplit([self.history, self.message, self.input])]), focused_element=self.input)
         self.app = Application(layout=layout, key_bindings=self._bindings(), full_screen=True, input=input, output=output, mouse_support=False)
         self.app.ttimeoutlen = 0.15       # short escape timeout: ESC vs Alt-key
@@ -61,12 +65,17 @@ class TerminalUI:
     def _history_text(self):
         return self._lines()
 
+    def _rows_used(self):
+        """Screen rows the history needs at the current width (wrapped)."""
+        w = max(1, self.app.output.get_size().columns - SIDEBAR_W - 1)
+        lines = "".join(t for _, t in self._lines()).split("\n")
+        return sum(max(1, -(-sum(get_cwidth(c) for c in l) // w)) for l in lines)
+
     def _cursor(self):
-        frags = self._lines()
-        n = "".join(t for _, t in frags).count("\n")
+        lines = "".join(t for _, t in self._lines()).split("\n")
         if self.scroll is not None:
-            return Point(0, min(self.scroll, n))
-        return Point(0, n)
+            return Point(0, min(self.scroll, len(lines) - 1))
+        return Point(len(lines[-1]), len(lines) - 1)      # end of the last line: the whole wrapped tail stays visible
 
     def _sidebar_text(self):
         s = self.chat.status()
@@ -157,13 +166,14 @@ class TerminalUI:
 
         @kb.add("pageup")
         def _(e):
-            self.scroll = max(0, (self._cursor().y if self.scroll is None else self.scroll) - 15)
+            top = self.history.vertical_scroll if self.scroll is None else self.scroll
+            self.scroll = max(0, top - 15)
 
         @kb.add("pagedown")
         def _(e):
             if self.scroll is not None:
                 self.scroll += 15
-                if self.scroll >= self._cursor_tail():
+                if self.scroll + (self.history.render_info.window_height if self.history.render_info else 0) >= self._cursor_tail():
                     self.scroll = None
 
         for key in "iepIEP":
@@ -293,7 +303,8 @@ class TerminalUI:
         self.mode = "python_busy"
         self.msg = "waiting for the kernel to be free ..."
         await self.chat.begin_python(immediate)
-        self.msg = "Python mode: ESC leaves it and hands control back to the model"
+        self.msg = ""
+        self.chat.notice("Python mode: ESC leaves it and hands control back to the model")
         self.mode = "python"
         self.input.text = ""
 
