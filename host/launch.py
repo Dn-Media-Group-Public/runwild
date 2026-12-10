@@ -29,8 +29,14 @@ PORT_LIST_RE = re.compile(r"^(\d{1,5})(,\d{1,5})*$")
 PREFIX = "runwild-sandbox"
 
 
+sink = None       # set by the CLI to Chat.notice: stderr writes would scroll a full-screen terminal UI
+
+
 def log(msg):
-    print("[runwild] " + msg, file=sys.stderr, flush=True)
+    if sink:
+        sink(msg)
+    else:
+        print("[runwild] " + msg, file=sys.stderr, flush=True)
 
 
 async def docker(*args, check=True, env=None):

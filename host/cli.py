@@ -9,6 +9,7 @@ import sys
 from .auth import TokenSource
 from .chat import Chat
 from .config import Config
+from . import launch
 from .launch import Sandbox, SessionGone
 from .llm import LLM
 from .loop import Agent, SessionEnded
@@ -34,6 +35,7 @@ async def amain(args):
                       gvisor=args.gvisor, nfs=args.nfs)
     atexit.register(sandbox.stop_sync)
     chat = Chat(cfg, network=sandbox.network)
+    launch.sink = chat.notice
     def on_login_url(url):
         chat.set_login(url)                       # web: a "Log in" card; terminal: the URL in the history pane
         if not args.web:

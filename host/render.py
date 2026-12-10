@@ -1,14 +1,20 @@
 """Chat.items -> styled text for the history pane (terminal UI). Raw, full, append-only history in
 IPython layout; ask/answer/tell in their own colours; text the model no longer sees is grey."""
-from .transcript import MODEL_STREAMS, continuation
+from .transcript import ANSI, MODEL_STREAMS, continuation
 
 GREY = "fg:#808080"
 STYLE = {"tell": "fg:ansicyan", "ask": "fg:ansiyellow", "answer": "fg:ansigreen", "notice": "fg:ansimagenta italic",
          "stderr": "fg:ansired"}
 
 
+def clean(text):
+    """Display-only: drop ANSI, resolve \\r like a terminal (last non-empty segment), expand tabs."""
+    lines = (ANSI.sub("", text)).split("\n")
+    return "\n".join(next((p for p in reversed(l.split("\r")) if p), "").expandtabs(8) for l in lines)
+
+
 def _frag(style, text, grey):
-    return (GREY if grey else style, text)
+    return (GREY if grey else style, clean(text))
 
 
 def render_items(items):
@@ -38,7 +44,7 @@ def render_items(items):
         elif t == "bar":
             out.append(("", "─" * 40 + "\n\n"))
             for p in it["preamble"]:
-                out.append(("", p["prompt"] + continuation(p["code"]) + "\n"))
+                out.append(("", clean(p["prompt"] + continuation(p["code"])) + "\n"))
                 text = "".join(c[1] for c in p["chunks"] if c[0] in MODEL_STREAMS)
-                out.append(("", text + ("" if text.endswith("\n") or not text else "\n") + "\n"))
+                out.append(("", clean(text) + ("" if text.endswith("\n") or not text else "\n") + "\n"))
     return out

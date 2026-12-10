@@ -98,3 +98,8 @@ def test_decision_prompt_shows_error_and_survives_settings():
             for t in (uitask, atask): t.cancel()
             await agent.session.stop()
     asyncio.run(go())
+
+
+def test_display_clean_strips_ansi_resolves_cr_expands_tabs():
+    from host.render import clean
+    assert clean("\x1b[31mred\x1b[0m\n10%\r50%\r100%\r\na\tb\r\n") == "red\n100%\na       b\n"

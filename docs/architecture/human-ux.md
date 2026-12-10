@@ -61,9 +61,14 @@ container limits) are not editable here. A preamble edit applies at the next ker
 
 ## Terminal (`host/ui_terminal.py`)
 
-`prompt_toolkit` full screen: sidebar, history, one-line message, prompt (`MESSAGE> ` for an
-`ask`, IPython prompts in Python mode, pause/decision prompts). Asks are queued one by one with a
-count in the sidebar. Short escape timeout for ESC vs Alt. PageUp/PageDown scroll.
+`prompt_toolkit` full screen: a full-height sidebar (fixed fg/bg pair) and `│` border on the left;
+the right column holds history, one-line message and prompt (`MESSAGE> ` for an `ask`, IPython
+prompts in Python mode, pause/decision prompts). Asks are queued one by one with a count in the
+sidebar. Short escape timeout for ESC vs Alt. PageUp/PageDown scroll. History text is sanitised for
+display only (`render.clean`: ANSI dropped, `\r` resolved, tabs expanded); raw output stays in
+`Chat.items`.
+
+See also: [Plan: Terminal garble fix](../implemented-plans/terminal-garble-fix.md)
 
 ## Web (`host/ui_web.py`, `web/`)
 

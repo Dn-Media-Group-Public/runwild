@@ -8,3 +8,4 @@ env
 testproject
 build/
 dist/
+.runwild/

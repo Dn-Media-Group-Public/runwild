@@ -46,9 +46,9 @@ class TerminalUI:
                                                   or (self.mode == "idle" and not self.chat.asks)),
                               wrap_lines=True)
         self.history = Window(FormattedTextControl(self._history_text, get_cursor_position=self._cursor), wrap_lines=True, always_hide_cursor=True)
-        self.sidebar = Window(FormattedTextControl(self._sidebar_text), width=SIDEBAR_W, style="bg:#202020")
+        self.sidebar = Window(FormattedTextControl(self._sidebar_text), width=SIDEBAR_W, style="bg:#202020 fg:#d0d0d0")
         self.message = Window(FormattedTextControl(lambda: [("fg:ansiyellow", self.msg)]), height=1)
-        layout = Layout(HSplit([VSplit([self.sidebar, Window(width=1, char="│"), self.history]), self.message, self.input]), focused_element=self.input)
+        layout = Layout(VSplit([self.sidebar, Window(width=1, char="│"), HSplit([self.history, self.message, self.input])]), focused_element=self.input)
         self.app = Application(layout=layout, key_bindings=self._bindings(), full_screen=True, input=input, output=output, mouse_support=False)
         self.app.ttimeoutlen = 0.15       # short escape timeout: ESC vs Alt-key
 
@@ -91,7 +91,7 @@ class TerminalUI:
     def _prompt(self):
         m, s = self.mode, self.chat.status()
         if m == "idle":
-            return s["asks"][0]["prompt"] + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
+            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
         return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P)> ",
                 "pause_msg": "Message to the model> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",
