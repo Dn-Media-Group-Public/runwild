@@ -129,6 +129,37 @@ def test_clear_and_pinned_preamble():
     asyncio.run(go())
 
 
+def test_new_session():
+    async def go():
+        cfg, chat, agent, llm, _ = make(["x = 41", "from runwild import new; clear(); new()", "print(globals().get('x'))"])
+        h = asyncio.ensure_future(human_answers(chat, ["one", "two"]))
+        await run_until(agent, lambda: llm.exhausted)
+        h.cancel()
+        text = "".join(m["content"] for m in llm.seen[-1][1:])
+        assert "x = 41" not in text and "new()" not in text.split('In [1]')[0] and text.startswith("In [1]: from runwild") and "In [2]: print(globals" in text
+        assert agent.epoch == 2 and [i["type"] for i in chat.items][0] == "cell" and "x = 41" not in str(chat.items)
+        assert chat.usage["total"]["input"] == 1               # reset after the 2nd call, one call since
+        assert any('"type": "new"' in l for l in open(agent.log.path))
+    asyncio.run(go())
+
+
+def test_new_session_requested_by_human():
+    async def go():
+        cfg, chat, agent, llm, _ = make(["x = 41", "await asyncio.sleep(60)", "print(globals().get('x'))"])
+        h = asyncio.ensure_future(human_answers(chat, ["one", "two"]))
+        task = asyncio.ensure_future(agent.run())
+        while not any(i["type"] == "cell" and "sleep" in i["code"] for i in chat.items):
+            await asyncio.sleep(0.05)
+        chat.pause()
+        chat.new_session()
+        while not llm.exhausted:
+            await asyncio.sleep(0.05)
+        h.cancel(); task.cancel(); await agent.session.stop()
+        assert chat.go.is_set() and not chat.pause_open and agent.epoch == 2
+        assert "x = 41" not in str(llm.seen[-1])
+    asyncio.run(go())
+
+
 def test_kernel_crash_restart_reruns_preamble():
     async def go():
         cfg, chat, agent, llm, _ = make(["import os; os._exit(137)", "print('alive')"])

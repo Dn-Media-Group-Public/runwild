@@ -27,6 +27,7 @@ function reducer(s, ev) {
       })
       return { ...s, items }
     }
+    case "reset": return { ...s, items: [] }
     case "error": return { ...s, error: ev.message }
     default: return s
   }
@@ -66,7 +67,7 @@ function Elapsed({ since }) {
   return <>{String(Math.floor(s / 60)).padStart(2, "0")}:{String(s % 60).padStart(2, "0")}</>
 }
 
-function Sidebar({ st, minimized, openAsk, send, onSettings }) {
+function Sidebar({ st, minimized, openAsk, send, onSettings, onExit }) {
   const u = st.usage, f = st.facts
   const running = ["LLM", "Python", "pdb"].includes(st.state)
   return (
@@ -87,7 +88,22 @@ function Sidebar({ st, minimized, openAsk, send, onSettings }) {
       {minimized.length > 0 && <><h4>minimized asks</h4>{st.asks.filter((a) => minimized.includes(a.id)).map((a) => <div key={a.id}><button onClick={() => openAsk(a.id)}>{a.prompt.slice(0, 28)}</button></div>)}</>}
       <h4>&nbsp;</h4>
       <button onClick={onSettings}>Settings</button>
-      <button className="danger" onClick={() => window.confirm("Exit the entire program?") && send({ cmd: "exit" })}>Exit</button>
+      <button className="danger" onClick={onExit}>Exit</button>
+    </div>
+  )
+}
+
+function ExitCard({ send, cancel }) {
+  const key = (e) => {
+    const k = e.key.toLowerCase()
+    if (e.key === "Escape") cancel()
+    else if (e.ctrlKey && k === "c") { e.preventDefault(); send({ cmd: "exit" }) }
+    else if (k === "e") send({ cmd: "exit" })
+    else if (k === "n") { send({ cmd: "new_session" }); cancel() }
+  }
+  return (
+    <div className="card" tabIndex={0} autoFocus onKeyDown={key} ref={(el) => el && el.focus()}>
+      Exit <button className="danger" onClick={() => send({ cmd: "exit" })}>(E)</button> the entire program or new session <button onClick={() => { send({ cmd: "new_session" }); cancel() }}>(N)</button> <button onClick={cancel}>Cancel (ESC)</button>
     </div>
   )
 }
@@ -172,7 +188,7 @@ function Settings({ onClose }) {
   return (
     <div className="modal"><div>
       <h3>Settings <button onClick={onClose}>Close</button></h3>
-      <p>Applied immediately. Secrets stay empty unless you type a new value. The preamble applies at the next kernel restart.</p>
+      <p>Applied immediately. Secrets stay empty unless you type a new value. The preamble and system prompt apply at the next kernel restart or new().</p>
       {err && <pre className="err">{err}</pre>}
       {bundle && <Form schema={bundle.schema} uiSchema={bundle.uiSchema} formData={bundle.formData} validator={validator} widgets={{ ModelWidget }} onSubmit={submit} />}
     </div></div>
@@ -181,7 +197,7 @@ function Settings({ onClose }) {
 
 export default function App() {
   const [s, dispatch] = useReducer(reducer, { items: [], status: null, error: "" })
-  const wsRef = useRef(), [minimized, setMin] = useState([]), [settings, setSettings] = useState(false), [openId, setOpenId] = useState(null)
+  const wsRef = useRef(), [minimized, setMin] = useState([]), [settings, setSettings] = useState(false), [exiting, setExiting] = useState(false), [openId, setOpenId] = useState(null)
   useEffect(() => {
     let ws, closed = false
     const connect = () => {
@@ -198,7 +214,8 @@ export default function App() {
     const h = (e) => {
       if (e.ctrlKey && e.key === "c" && !String(window.getSelection()).length) {
         e.preventDefault()
-        if (s.status?.pause_open) { if (window.confirm("Exit the entire program?")) send({ cmd: "exit" }) }   // second Ctrl-C
+        if (exiting) send({ cmd: "exit" })
+        else if (s.status?.pause_open) setExiting(true)   // second Ctrl-C
         else if (!s.status?.python_mode) send({ cmd: "pause" })
       }
     }
@@ -210,7 +227,7 @@ export default function App() {
   const ask = visible.find((a) => a.id === openId) || visible[0]
   return (
     <div className="app">
-      <Sidebar st={st} minimized={minimized} openAsk={(id) => { setMin(minimized.filter((x) => x !== id)); setOpenId(id) }} send={send} onSettings={() => setSettings(true)} />
+      <Sidebar st={st} minimized={minimized} openAsk={(id) => { setMin(minimized.filter((x) => x !== id)); setOpenId(id) }} send={send} onSettings={() => setSettings(true)} onExit={() => setExiting(true)} />
       <div className="main">
         <History items={s.items} />
         <div className="cards">
@@ -220,7 +237,8 @@ export default function App() {
             <button onClick={() => send({ cmd: "choose", choice: "retry" })}>Retry</button>
             <button onClick={() => setSettings(true)}>Switch model…</button>
             <button className="danger" onClick={() => send({ cmd: "choose", choice: "exit" })}>Exit</button></div>}
-          {st.pause_open && <PauseCard st={st} send={send} />}
+          {exiting && <ExitCard send={send} cancel={() => setExiting(false)} />}
+          {st.pause_open && !exiting && <PauseCard st={st} send={send} />}
           {st.debug_mode && <DebugCard send={send} />}
           {st.python_mode && !st.debug_mode && <PythonCard st={st} send={send} />}
           {ask && <div style={{ display: st.pause_open ? "none" : "block" }}><AskCard key={ask.id} ask={ask} send={send} minimize={() => setMin([...minimized, ask.id])} /></div>}

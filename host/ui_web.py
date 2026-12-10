@@ -175,6 +175,8 @@ def command(chat, m):
         chat.choose(m["choice"])
     elif c == "interrupt_cell":     # Python mode: stop the human's own running cell
         chat.agent.on_interrupt("immediate", "Interrupted by the human")
+    elif c == "new_session":
+        chat.new_session()
     elif c == "exit":
         chat.exit()
 

@@ -2,7 +2,7 @@
 
 out: ``events()`` (single subscriber), ``snapshot()``
 in:  ``answer``, ``pause``, ``resume``, ``interrupt``, ``begin_python`` / ``run_python`` /
-     ``end_python``, ``debug`` / ``debug_input`` / ``end_debug``, ``choose``, ``update_settings``, ``exit``
+     ``end_python``, ``debug`` / ``debug_input`` / ``end_debug``, ``choose``, ``update_settings``, ``new_session``, ``exit``
 
 ``items`` is the raw, full, append-only history pane: cells (kernel output), tell, ask/answer, bars.
 With no UI attached everything still accumulates in ``items``; a UI rebuilds from ``snapshot()``.
@@ -36,10 +36,13 @@ class Chat:
         self.decision = None                # {"error": str, "future": Future}
         self.login_url = None
         self.shell_busy = False
-        self.usage = {"model": cfg.llm.model, "last": {"input": 0, "cached": 0, "output": 0},
-                      "total": {"input": 0, "cached": 0, "output": 0}, "context_tokens": 0, "compactions": 0}
+        self.usage = self._new_usage()
         self.facts = {"n": 1, "epoch": 0, "softtimeout": cfg.softtimeout, "network": network}
         self.exit_requested = asyncio.Event()
+
+    def _new_usage(self):
+        return {"model": self.cfg.llm.model, "last": {"input": 0, "cached": 0, "output": 0},
+                "total": {"input": 0, "cached": 0, "output": 0}, "context_tokens": 0, "compactions": 0}
 
     # ------------------------------------------------------------------ out
     async def events(self):
@@ -168,6 +171,15 @@ class Chat:
         clear_entry.item = self._item(type="cell", entry=clear_entry.id, kind=old["kind"], author=old["author"], prompt=old["prompt"],
                                       code=old["code"], n=old["n"], chunks=copy.deepcopy(old["chunks"]), lines=old.get("lines"))
 
+    def reset(self):
+        """new(): the human pane is wiped, pending asks (the old kernel's) are dropped, usage starts over."""
+        self.items.clear()
+        self.asks.clear()
+        self.usage = self._new_usage()
+        self.shell_busy = self.python_mode = self.debug_mode = self.debug_holds = self.debug_started = False
+        self.emit({"ev": "reset"})
+        self._status()
+
     def add_usage(self, usage, context_tokens):
         self.usage["last"] = usage
         for k in ("input", "cached", "output"):
@@ -293,6 +305,11 @@ class Chat:
 
     async def models(self):
         return await self.llm.list_models() if getattr(self, "llm", None) else []
+
+    def new_session(self):
+        """Human: start the session over now (cancels whatever the agent is doing and releases the pause gate)."""
+        self.pause_open = False
+        self.agent.request_reset()
 
     def exit(self):
         self.exit_requested.set()

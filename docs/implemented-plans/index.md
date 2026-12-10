@@ -8,3 +8,4 @@
 - [File tools](file-tools.md) — `Read`/`Edit`/`Write`/`Glob` in the model's Python library, with a stale-read guard.
 - [Edit history](edit-history.md) — arrow/Ctrl-R recall and newline entry in all text prompts, shared on-disk store.
 - [System prompt and config](system-prompt-and-config.md) — packaged `config.yaml` defaults, project-local override, preamble shows CLAUDE.md/AGENTS.md.
+- [New session](new-session.md) — `new()` and the human's N at the exit prompt: fresh kernel, transcript, config and preamble.

@@ -52,8 +52,7 @@ class Agent:
         self.cfg, self.chat, self.llm, self.session, self.tokens = cfg, chat, llm, session, tokens
         self.log = log or HistoryLog()
         chat.agent = self
-        cc = cfg.compaction   # ceiling c: never below floor
-        self.t = Transcript(cc.head_fraction, max(cc.floor, int(cc.max_output_fraction * cc.low_tokens * cc.chars_per_token)))
+        self.t = self._new_transcript()
         self.client = None
         self.epoch = 0
         self.n = 1                       # next execution count
@@ -68,15 +67,61 @@ class Agent:
         self.last_llm = None
         self.parked = asyncio.Event()    # the loop is waiting at the gate (stop held)
         self.clear_flag = False
+        self.new_flag = False
+        self.turns = None                # the task running the turn loop
+        self.resetting = False           # the human asked for a new session: turns was cancelled for it
+
+    def _new_transcript(self):
+        cc = self.cfg.compaction   # ceiling c: never below floor
+        return Transcript(cc.head_fraction, max(cc.floor, int(cc.max_output_fraction * cc.low_tokens * cc.chars_per_token)))
 
     # ------------------------------------------------------------------ lifecycle
     async def run(self):
-        await self.start_kernel(first=True)
+        await self.start_kernel(create=True, pinned=True)
+        while True:
+            self.turns = asyncio.ensure_future(self._turns())
+            try:
+                await self.turns
+            except asyncio.CancelledError:
+                if not self.resetting:
+                    raise
+            self.resetting = False
+            await self.reset(release=True)       # the human's new session: the loop was cut off wherever it was
+
+    async def _turns(self):
         while True:
             await self.turn()
 
-    async def start_kernel(self, first=False, banner=None):
-        self.client = await self.session.start() if first else await self.session.restart()
+    def request_reset(self):
+        """Human: new session now. Cancelling the turn loop aborts a cell wait, an LLM call or the pause gate;
+        run() then resets. Before the first kernel is up there is nothing to reset."""
+        if self.turns is not None and not self.turns.done():
+            self.resetting = True
+            self.turns.cancel()
+
+    async def reset(self, release=False):
+        """new(): drop all session state, re-read config, wipe the human pane, restart the kernel (the container stays)."""
+        self.log.write(type="new")
+        self.t = self._new_transcript()
+        self.clear_flag = self.new_flag = self.discard = False
+        self.human_debug = self.in_pdb = self.pdb_pending = self.runner_interrupted = False
+        self.deferred = self.cur = self.last_llm = None
+        self.phase = "idle"
+        try:
+            self.cfg.reload()
+            err = None
+        except Exception as e:
+            err = str(e)
+        self.chat.reset()
+        if err:
+            self.chat.notice("Config not reloaded, keeping the old one: %s" % err)
+        if release:
+            self.chat.resume()
+        self.chat.set_state("Python", "new session")
+        await self.start_kernel(pinned=True)
+
+    async def start_kernel(self, create=False, banner=None, pinned=False):
+        self.client = await self.session.start() if create else await self.session.restart()
         self.client.on_ask = self.chat.ask_added
         self.client.on_cancel_ask = self.chat.ask_removed
         self.epoch += 1
@@ -88,7 +133,7 @@ class Agent:
             self.chat.notice(banner)
         self.chat.set_fact(epoch=self.epoch, n=1)
         for code in self.cfg.preamble:
-            await self.run_cell(code, "host", pinned=first)
+            await self.run_cell(code, "host", pinned=pinned)
 
     async def restart_kernel(self):
         code = await self.session.wait_exit()
@@ -220,7 +265,7 @@ class Agent:
     # ------------------------------------------------------------------ cells
     async def run_cell(self, code, author, pinned=False, swallow_bdbquit=False):
         e = first = self._open(code, "python", author, self.t.next_prompt, self.n, pinned)
-        self.phase, self.clear_flag, self.runner_interrupted = "runner", False, False
+        self.phase, self.clear_flag, self.new_flag, self.runner_interrupted = "runner", False, False, False
         self.chat.set_state("Python")
         self.client.execute(code, swallow_bdbquit)
         kind = await self.pump(e, author)
@@ -244,6 +289,8 @@ class Agent:
         self._close(e)
         if kind == "died":
             await self.restart_kernel()
+        elif self.new_flag and author != "host":     # (a preamble that called new() would loop forever)
+            await self.reset()
         elif self.clear_flag:
             self.t.clear(first)
             self.chat.bar([x for x in self.t.entries if x.pinned], first)
@@ -274,6 +321,8 @@ class Agent:
                 self.log.write(type="tell", text=p["text"])
             elif m == "clear":
                 self.clear_flag = True
+            elif m == "new":
+                self.new_flag = True
             elif m == "debug_prompt":
                 if author == "human" or (author == "model" and self.human_debug):
                     text = p["text"] + p["prompt"]

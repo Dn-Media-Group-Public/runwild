@@ -124,6 +124,14 @@ entries and each entry's `cap`.
 * `clear()`: takes effect when the cell ends; the model then sees a copy of the preamble cells and
   outputs (not re-run), the clear-calling cell and what follows. The execution counter and kernel
   state are untouched; the human pane gets a bar instead of being cleared.
+* `new()` (or the human's N at the second Ctrl-C prompt): `Agent.reset()` after the cell ends: new `Transcript`, per-session
+  flags dropped, `system_prompt`/`preamble` re-read (an invalid file keeps the old config and notices), `Chat.reset()`
+  (human pane, asks and usage wiped; `reset` event), then `session.restart()` and the preamble re-run pinned, `In [1]`.
+  The epoch keeps counting and `history.jsonl` gets a `type="new"` line. Unlike a kernel-death restart there is no
+  banner and the transcript is not kept. The human trigger cancels the turn loop task (wherever it waits) and `run()`
+  resets, releasing the pause gate.
+
+  See also: [Plan: new()](../implemented-plans/new-session.md)
 
 ## Agent loop (`host/loop.py`)
 

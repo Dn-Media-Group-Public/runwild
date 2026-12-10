@@ -15,7 +15,11 @@ class LocalSession:
                                                          stderr=asyncio.subprocess.DEVNULL)
         return await RunnerClient.connect("127.0.0.1", port, "tok")
 
-    start = restart = _spawn
+    start = _spawn
+
+    async def restart(self):
+        await self.stop()
+        return await self._spawn()
 
     async def wait_exit(self):
         return await self.proc.wait()

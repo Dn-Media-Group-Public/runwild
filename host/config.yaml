@@ -4,7 +4,7 @@ system_prompt: 'You are the operator of a Python REPL (IPython). The user messag
   no markdown fences, and no `In [n]:` or `...:` prompts. Top-level `await` works. Talk to the human with
   the functions in the transcript, not in plain text.'
 preamble:
-- from runwild import human, softtimeout, clear, Read, Edit, Write, Glob; import os; clear()
+- from runwild import human, softtimeout, clear, new, Read, Edit, Write, Glob; import os; clear()
 - |-
   for f in ("CLAUDE.md", "AGENTS.md"):
       if os.path.exists(f): Read(f)

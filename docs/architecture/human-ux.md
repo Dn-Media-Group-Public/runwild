@@ -47,7 +47,7 @@ Ctrl-C (terminal) / Ctrl-C or Cancel (web) opens the pause prompt **and** holds 
   `D` is the only model cell whose pdb the human answers; a human cell that hits `pdb.set_trace()` /
   `breakpoint()` always lands the human at the prompt. Limit: with the model sitting in its own pdb, `D`
   interrupts that cell and debugs from a fresh cell. See also: [Plan: Ctrl-C pdb](../implemented-plans/ctrl-c-pdb.md)
-* ESC / Cancel: back out and release. Second Ctrl-C at the prompt: `Exit the entire program? (Y/N)`.
+* ESC / Cancel: back out and release. Second Ctrl-C at the prompt: `Exit (E) the entire program or new session (N)` (web: a card with the same keys; a further Ctrl-C exits, ESC goes back). New session wipes the human pane and restarts the kernel; `new()` from the model does the same. See also: [Plan: new()](../implemented-plans/new-session.md)
 
 **Python mode**: cells run in the same kernel and counter, shown to the model as ordinary
 `In [n]:` cells; multi-line input follows IPython's own completeness check. ESC leaves it in one

@@ -79,13 +79,14 @@ class Config(BaseModel):
     llm: LLM
     softtimeout: float = Field(description="Seconds a cell runs before the debugger opens (0 = off). Model can change it with softtimeout().")
     system_prompt: str = Field(description="System message for every model call that produces the next cell ('' = none).")
-    preamble: list[str] = Field(description="Python cells run before the first LLM round (the 'system prompt'). Applies at next kernel restart.")
+    preamble: list[str] = Field(description="Python cells run before the first LLM round (the 'system prompt'). Applies at next kernel restart or new().")
     compaction: Compaction
     summarizer: Summarizer
     retry: Retry
     defaults: Defaults
     _path: Path | None = PrivateAttr(default=None)
     _global: dict | None = PrivateAttr(default=None)   # packaged+global, set when saving to a local file
+    _source: Path | None = PrivateAttr(default=None)   # the path given to load(), for reload()
 
     @staticmethod
     def packaged() -> dict:
@@ -111,7 +112,18 @@ class Config(BaseModel):
         else:
             cfg = cls.model_validate(base)
             cfg._path = path
+        cfg._source = path
         return cfg
+
+    def reload(self) -> None:
+        """Re-read system_prompt and preamble from the config files (new session). Raises, changing nothing, if invalid."""
+        if self._source is None:
+            return
+        try:
+            fresh = Config.load(self._source)
+        except SystemExit as e:
+            raise ValueError(str(e))
+        self.system_prompt, self.preamble = fresh.system_prompt, fresh.preamble
 
     def save(self, path: Path | None = None):
         path = path or self._path or CONFIG_PATH

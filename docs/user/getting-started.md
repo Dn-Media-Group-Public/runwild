@@ -61,7 +61,7 @@ sessions; refresh and login take an exclusive file lock so two instances don't r
 |---|---|
 | `softtimeout` | Seconds a cell may run before a debugger (`ipdb>`) opens on it (0 = off). The model can change it live with `softtimeout(...)`. |
 | `system_prompt` | Sent with every "write the next cell" call. Default asks for bare code: no prose, no fences, no echoed prompts. |
-| `preamble` | Python cells run for real before the first LLM turn - this *is* the system prompt. Default: import the tools, `clear()`, `Read` `CLAUDE.md`/`AGENTS.md` if present, then `human.ask("What would you like help with?")`. Editing it applies at the next kernel restart. |
+| `preamble` | Python cells run for real before the first LLM turn - this *is* the system prompt. Default: import the tools, `clear()`, `Read` `CLAUDE.md`/`AGENTS.md` if present, then `human.ask("What would you like help with?")`. Editing it applies at the next kernel restart or new session. |
 | `compaction` / `summarizer` | How the transcript is kept under the context window - see [architecture](../architecture/python-repl-agent.md#truncation-and-compaction). |
 | `retry` | LLM call retry policy (429/5xx/network). |
 | `defaults` | Per-session defaults only (`network`, `gvisor`, `nfs`, base image, container limits); fixed for a session by CLI flags, not editable live. |
@@ -117,7 +117,9 @@ right there - it will not call the model again until you act:
   directly at an `ipdb>` prompt, one line at a time; `c`/`q`/ESC end it.
 * **ESC** - back out of the pause prompt without doing anything.
 
-A second Ctrl-C at the pause prompt asks `Exit the entire program? (Y/N)`.
+A second Ctrl-C at the pause prompt asks `Exit (E) the entire program or new session (N)`; N starts over (new kernel, empty transcript, preamble re-run; workspace files are kept). The model can do the same with `new()`.
+
+See also: [Plan: new()](../implemented-plans/new-session.md)
 
 **F12** (terminal) or the **Settings** button (web sidebar) opens a schema-driven editor over
 `config.yaml`, from any state. Edits apply immediately (a preamble edit applies at the next

@@ -1,9 +1,10 @@
 """What the model can use from its Python prompt.
 
-    from runwild import human, softtimeout, clear
+    from runwild import human, softtimeout, clear, new
 
 * ``human``        - talk to the human: ``await human.ask(...)``, ``human.tell(...)``
 * ``clear()``      - start the visible transcript afresh (kernel state is kept)
+* ``new()``        - start the whole session over: new kernel, transcript and preamble (workspace files are kept)
 * ``softtimeout``  - set how long a cell may run before a debugger opens
 * ``HumanInterrupt`` - raised in your cell when the human interrupts it
 * ``Read/Edit/Write/Glob`` - file tools modelled on Claude Code's; Read/Edit/Write print
@@ -20,7 +21,7 @@ import signal
 import sys
 import threading
 
-__all__ = ["human", "clear", "softtimeout", "HumanInterrupt", "Read", "Edit", "Write", "Glob"]
+__all__ = ["human", "clear", "new", "softtimeout", "HumanInterrupt", "Read", "Edit", "Write", "Glob"]
 
 
 class HumanInterrupt(Exception):
@@ -112,6 +113,13 @@ human = Chat()
 def clear():
     """Clear the transcript you see (variables and imports stay). Takes effect when the cell ends."""
     _rt.send({"jsonrpc": "2.0", "method": "clear", "params": {}})
+
+
+def new():
+    """Start over entirely: a new Python kernel (ALL variables and imports are lost), an empty transcript,
+    the system prompt and preamble re-read and re-run, the human's screen wiped. Workspace files are kept,
+    so write down anything you need to remember there first. Takes effect when the cell ends."""
+    _rt.send({"jsonrpc": "2.0", "method": "new", "params": {}})
 
 
 def softtimeout(seconds):

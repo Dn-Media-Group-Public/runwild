@@ -38,6 +38,8 @@ def test_ask_tell_clear(r):
     assert "tell" in kinds and "ask" in kinds and o["result"] == "Out[1]: 'yes'\n"
     o = r.run("clear()")
     assert any(m.get("method") == "clear" for m in o["msgs"])
+    o = r.run("from runwild import new\nnew()")
+    assert any(m.get("method") == "new" for m in o["msgs"])
 
 
 def test_human_interrupt_sync(r):

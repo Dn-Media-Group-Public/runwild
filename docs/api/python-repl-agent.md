@@ -6,13 +6,14 @@ See also: [Plan: Python-REPL Agent](../implemented-plans/python-repl-agent.md) �
 
 ## Python API in the container (`runner/runwild.py`)
 
-The default preamble imports `human`, `softtimeout`, `clear`, `Read`, `Edit`, `Write`, `Glob`. The model learns what they do from
+The default preamble imports `human`, `softtimeout`, `clear`, `new`, `Read`, `Edit`, `Write`, `Glob`. The model learns what they do from
 their names and `help(...)`.
 
 | Name | Meaning |
 |---|---|
 | `await human.ask(prompt) -> str` | Show `prompt` to the human and wait for the answer. Does not count towards the soft timeout. `HumanInterrupt` is raised inside the call if the human interrupts. |
 | `human.tell(text)` | Show `text` to the human. Returns immediately; awaiting the result is optional. |
+| `new()` | Start over entirely: new kernel (all variables lost), new transcript, config (`system_prompt`, `preamble`) re-read, preamble re-run, human pane wiped. Takes effect when the cell ends. Workspace files and the container are kept. |
 | `clear()` | Start the visible transcript afresh (preamble copy + this cell). Takes effect when the cell ends. Variables, imports and the execution counter are kept. |
 | `softtimeout(seconds)` / `softtimeout(None)` | Seconds a cell may run before IPython's debugger (`ipdb> `) opens; `None` turns it off. Lasts until called again. Default from `config.yaml` (120). |
 | `Read(file_path, offset=None, limit=None)` | Prints the file `cat -n` style (1-based `offset`, `limit` lines, default 2000; long lines cut). Returns `None`. Records the file's `(mtime, size)`; partial reads count. Raises `FileNotFoundError("File does not exist.")` / `ValueError` for binary files. |
@@ -57,6 +58,7 @@ runner → host
 | `ask` | `prompt` | **Request** (has `id`); several may be outstanding. |
 | `cancel_ask` | `id` | The `ask` was interrupted. |
 | `clear` | – | `clear()` was called in this cell. |
+| `new` | – | `new()` was called in this cell (wins over `clear`). |
 
 If the connection drops the runner exits. A dead runner is restarted by the host.
 

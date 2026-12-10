@@ -154,7 +154,7 @@ class TerminalUI:
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",
                 "python": "In [%d]: " % s["facts"]["n"], "python_busy": "",
                 "decision": "Retry (R) / Switch model (S) / Exit (X)> ",
-                "exit": "Exit the entire program? (Y/N)> ", "settings": "settings: Enter edit, ESC close> ",
+                "exit": "Exit (E) the entire program or new session (N)> ", "settings": "settings: Enter edit, ESC close> ",
                 "edit": "edit (Enter save, ESC cancel)> "}[m]
 
     def _multiline(self):
@@ -188,6 +188,8 @@ class TerminalUI:
                     self._enter("pause")
             elif self.mode in ("pause", "pause_msg", "python_when"):
                 self._enter("exit")
+            elif self.mode == "exit":
+                self.chat.exit()
 
         @kb.add("escape", eager=True)
         def _(e):
@@ -242,13 +244,15 @@ class TerminalUI:
                     self._open_settings()
                 else:
                     self.chat.choose("retry" if k == "r" else "exit")
-        for key in "yYnN":
+        for key in "eEnN":
             @kb.add(key, filter=m("exit"))
             def _(e, k=key):
-                if k.lower() == "y":
+                if k.lower() == "e":
                     self.chat.exit()
                 else:
-                    self._enter("pause")
+                    self.mode, self.scroll, self.stash = "idle", None, ""
+                    self.input.text = ""
+                    self.chat.new_session()
 
         # "(waiting...)" is a status line, not a prompt: no history recall there
         for key in ("up", "down", "c-r"):
