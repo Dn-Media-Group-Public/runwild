@@ -28,5 +28,13 @@ COPY runner/ /opt/runwild/
 RUN groupadd -g ${GID} sandbox 2>/dev/null || true && \
     useradd -m -u ${UID} -g ${GID} -s /bin/bash sandbox 2>/dev/null || true
 
-ENV PYTHONPATH=/opt/runwild PYTHONUNBUFFERED=1
+# Workspace venv (created by the runner): always first on PATH, also for login shells / bashrc.
+RUN printf '%s\n' \
+  '[ -d /workspace/.runwild/venv/bin ] && case ":$PATH:" in ":/workspace/.runwild/venv/bin:"*) ;; *) export VIRTUAL_ENV=/workspace/.runwild/venv PATH=/workspace/.runwild/venv/bin:$PATH;; esac' \
+  > /etc/profile.d/runwild-venv.sh && \
+  for rc in /etc/bash.bashrc /etc/bash/bashrc; do \
+    [ -f $rc ] && echo '. /etc/profile.d/runwild-venv.sh' >> $rc; done; true
+
+ENV PYTHONPATH=/opt/runwild PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/workspace/.runwild/venv PATH=/workspace/.runwild/venv/bin:$PATH
 CMD ["sleep", "infinity"]

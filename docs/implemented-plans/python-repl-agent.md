@@ -314,6 +314,8 @@ FastAPI + React). **One UI per run**, never both on the same session.
   (egress via per-session proxy container, TCP 80/443 only, private ranges blocked,
   dnsmasq, bandwidth shaping), with `unrestricted` and `none` available; gVisor and
   NFS workspace mode auto-detected with the same on/off/auto settings.
+- The workspace also holds `.runwild/venv` for model-installed packages; see
+  [Workspace venv](workspace-venv.md).
 - **Deferred, out of scope for this plan:** per-destination human approval of
   outbound traffic (the intent: a connection to a domain/IP is *held*, not refused,
   while the human is asked; only a "no" drops it).
@@ -420,7 +422,8 @@ All items are decided (struck through) and kept for the reasoning.
     summarizer's prompt are **settings in `~/.runwild/config.json`, with defaults**
     (decided). The variable name is `__msg__` (decided; avoids clobbering a user
     variable).
-16. **System prompt** — *shape decided; consequences open.* The system prompt is
+16. **System prompt** — *shape decided; consequences open.* (The preamble should tell the
+    model to prefer `python -m pip`; see [Workspace venv](workspace-venv.md).) The system prompt is
     **Python code run before the first LLM round, as one or more real cells**
     (the model sees them as already-executed `In [n]:` / output entries), and it
     can be overridden by config. A default text still needs a written draft (what

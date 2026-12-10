@@ -59,6 +59,19 @@ blocks. A kernel crash is a runner crash: the host restarts the runner process t
   cancels the cell. The timer is paused while the cell waits in `human.ask`. Known limit: a long
   blocking C call delays the prompt until it returns.
 
+### Workspace venv
+
+`/workspace/.runwild/venv` (namespaced so it never clashes with a project `.venv`) is created by
+the runner on first start with `python -m venv --system-site-packages`, then the runner re-execs
+itself from the venv's `python`; `ipykernel`-side packages (IPython in `/opt/venv`) stay visible
+through a `.pth` file. `pip install` therefore lands in the workspace and survives sessions. The
+runner also writes `.runwild/.gitignore` (`venv/`). If the venv's Python version differs from the
+image's, the runner exits with a "stale venv" error and leaves it alone; delete it and retry.
+Activation: `VIRTUAL_ENV` / `PATH` are image `ENV`, plus `/etc/profile.d/runwild-venv.sh` (sourced
+from the system bashrc) for shells that reset `PATH`.
+
+See also: [Plan: Workspace venv](../implemented-plans/workspace-venv.md)
+
 ## Transcript (`host/transcript.py`)
 
 The model sees an IPython session as alternating chat messages: assistant = the code the model

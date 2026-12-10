@@ -1,6 +1,6 @@
 # Plan: Workspace Virtualenv for Model-Installed Packages
 
-Status: **draft**. All decisions below were agreed in the planning session; no open questions.
+Status: **implemented** (activation env is image `ENV` in `sandbox/Dockerfile` rather than `host/launch.py`, so `PATH` expands against the image's). All decisions below were agreed in the planning session; no open questions.
 Amends [python-repl-agent.md](python-repl-agent.md) (sections 1, 10 and question 16).
 
 ## Problem / Goal

@@ -215,7 +215,39 @@ def serve_socket(port, token):
         s.close()
 
 
+def ensure_venv():
+    """Create /workspace/.runwild/venv if missing, fail loudly if stale, re-exec from its python."""
+    import subprocess
+    import sysconfig
+    base = os.environ.get("RUNWILD_HOME", "/workspace/.runwild")
+    venv = os.path.join(base, "venv")
+    py = os.path.join(venv, "bin", "python")
+    if os.path.realpath(sys.prefix) == os.path.realpath(venv):
+        return
+    os.makedirs(base, exist_ok=True)
+    with open(os.path.join(base, ".gitignore"), "w") as f:
+        f.write("venv/\n")
+    if not os.path.exists(py):
+        try:
+            subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", venv], check=True)
+        except BaseException:
+            import shutil
+            shutil.rmtree(venv, ignore_errors=True)   # no half-made venv to be mistaken for a good one
+            raise
+        # our python is itself a venv (/opt/venv, holds ipython): make its packages visible too
+        site = subprocess.check_output([py, "-c", "import sysconfig;print(sysconfig.get_paths()['purelib'])"], text=True).strip()
+        with open(os.path.join(site, "runwild-image.pth"), "w") as f:
+            f.write(sysconfig.get_paths()["purelib"] + "\n")
+    want = "%d.%d.%d" % sys.version_info[:3]
+    r = subprocess.run([py, "-c", "import sys;print('%d.%d.%d' % sys.version_info[:3])"], capture_output=True, text=True)
+    if r.returncode or r.stdout.strip() != want:
+        sys.exit("workspace venv %s is stale (its python: %s, image python: %s); delete it and retry"
+                 % (venv, r.stdout.strip() or "does not run", want))
+    os.execv(py, [py] + sys.argv)
+
+
 def main():
+    ensure_venv()
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)   # every process we or the cell spawn get EOF, not the container's stdin
     token = os.environ.pop("RUNWILD_TOKEN")
     port = int(os.environ.get("RUNWILD_PORT", "7777"))

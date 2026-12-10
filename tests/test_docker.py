@@ -21,7 +21,8 @@ def test_session_in_container(network):
         chat = Chat(cfg, network=network)
         sb = Sandbox(ws, Defaults(), network=network, nfs="off")
         llm = FakeLLM(["import os\nprint(os.getuid(), os.getcwd())", "open('.git/x', 'w')", "open('new.txt', 'w').write('ok')",
-                       probe, "import os; os._exit(137)", "print('after restart')"])
+                       probe, "import os; os._exit(137)", "print('after restart')",
+                       "import sys, shutil, IPython; print('VENV', sys.prefix, shutil.which('pip'))"])
         agent = Agent(cfg, chat, llm, sb, log=HistoryLog(tempfile.mkdtemp()))
         h = asyncio.ensure_future(human_answers(chat, ["go", "again"]))
         task = asyncio.ensure_future(agent.run())
@@ -41,6 +42,8 @@ def test_session_in_container(network):
         assert "timed out" in text or "Failed to connect to 10.0.0.1" in text   # 10.0.0.1 is blocked in both modes
         assert ("stdout='200'" if network == "restricted" else "stdout='000'") in text   # example.com via the proxy / not at all
         assert "Kernel died (exit 137, likely out of memory)" in text and "after restart" in text
+        assert "VENV /workspace/.runwild/venv /workspace/.runwild/venv/bin/pip" in text   # workspace venv, ipython still visible
+        assert open(os.path.join(ws, ".runwild", ".gitignore")).read() == "venv/\n"
     asyncio.run(go())
     out = subprocess.run("docker ps -a --filter name=runwild-sandbox -q; docker network ls --filter name=runwild-sandbox -q", shell=True, capture_output=True, text=True).stdout
     assert out.strip() == ""                                                # nothing left behind
