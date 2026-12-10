@@ -110,6 +110,8 @@ def test_clear_and_pinned_preamble():
         await run_until(agent, lambda: llm.exhausted)
         h.cancel()
         last = llm.seen[-1]
+        assert last[0] == {"role": "system", "content": cfg.system_prompt}
+        last = last[1:]
         assert last[0]["content"].startswith("In [1]: from runwild import")
         assert "x = 41" not in "".join(m["content"] for m in last)      # cleared from the transcript
         assert last[1]["content"] == "clear()"

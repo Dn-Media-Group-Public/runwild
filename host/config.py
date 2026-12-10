@@ -15,6 +15,12 @@ TOKENS_PATH = HOME / "tokens.json"
 
 DEFAULT_PREAMBLE = ['from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")']
 
+SYSTEM_PROMPT = (
+    "You are the operator of a Python REPL (IPython). The user message is the session transcript so far, "
+    "ending with the next input prompt. Reply with only the Python code for that next cell: no prose, "
+    "no markdown fences, and no `In [n]:` or `...:` prompts. Top-level `await` works. "
+    "Talk to the human with the functions in the transcript, not in plain text.")
+
 SUMMARY_PROMPT = (
     "You are summarizing the work done so far in a Python REPL session so that work can continue "
     "after the history is cleared. The history is an IPython transcript. Write what the human wanted, "
@@ -86,6 +92,7 @@ class Defaults(BaseModel):
 class Config(BaseModel):
     llm: LLM
     softtimeout: float = Field(120, description="Seconds a cell runs before the debugger opens (0 = off). Model can change it with softtimeout().")
+    system_prompt: str = Field(SYSTEM_PROMPT, description="System message for every model call that produces the next cell ('' = none).")
     preamble: list[str] = Field(DEFAULT_PREAMBLE, description="Python cells run before the first LLM round (the 'system prompt'). Applies at next kernel restart.")
     compaction: Compaction = Compaction()
     summarizer: Summarizer = Summarizer()

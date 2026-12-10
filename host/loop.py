@@ -17,12 +17,34 @@ class SessionEnded(Exception):
     pass
 
 
-FENCE = re.compile(r"\s*```(?:python|py)?[ \t]*\n(.*?)\n?```\s*", re.S)
+FENCE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)(?:\n?```|\Z)", re.S)
+
+
+PROMPT = re.compile(r"In \[\d+\]: ?")
+CONT = re.compile(r"[ \t]*\.\.\.: ?")
+
+
+def strip_prompts(code: str) -> str:
+    """Drop IPython ``In [n]: `` / ``   ...: `` prompts the model echoes. A further ``In [n]:`` starts
+    a new input, so it gets a blank line before it (IPython needs one to end an indented block)."""
+    out = []
+    for i, line in enumerate(code.split("\n")):
+        m = PROMPT.match(line)
+        if m and i:
+            out.append("")
+        while m or (m := CONT.match(line)):
+            line = line[m.end():]
+            m = PROMPT.match(line)
+        out.append(line)
+    return "\n".join(out)
 
 
 def strip_fence(reply: str) -> str:
-    m = FENCE.fullmatch(reply)
-    return m.group(1) if m else reply
+    """Strip prompts (the model may put them before a fence), then, if the reply has fenced blocks,
+    return only their contents joined by blank lines: prose around them is dropped, the last may be unclosed."""
+    reply = strip_prompts(reply)
+    blocks = [b.strip("\n") for b in FENCE.findall(reply)]
+    return "\n\n".join(blocks) if blocks else reply
 
 
 class Agent:
@@ -98,7 +120,8 @@ class Agent:
         self.phase = "llm"
         self.chat.set_state("pdb" if self.in_pdb else "LLM")
         try:
-            text, usage = await self.call_llm(self.t.render())
+            sys = [{"role": "system", "content": self.cfg.system_prompt}] if self.cfg.system_prompt else []
+            text, usage = await self.call_llm(sys + self.t.render())
         finally:
             self.phase = "idle"
         self.last_llm = time.time()

@@ -67,6 +67,7 @@ Typed definition and JSON Schema: `host/config.py` (`Config.schema()`). `llm.mod
 |---|---|
 | `llm` | `base_url`, `model`, `auth` (`mode`: `api_key` / `client_credentials` / `dcr`, `api_key`, `issuer`, `token_url`, `client_id`, `client_secret`, `scope`) |
 | `softtimeout` | default soft-timeout seconds (0 = off) |
+| `system_prompt` | system message sent with every next-cell model call (default: reply with only code, no prose/fences/prompts; `""` = none) |
 | `preamble` | list of Python cells run before the first LLM round |
 | `compaction` | `high_tokens` (H), `low_tokens` (L), `idle_high_tokens`, `idle_seconds`, `h`, `floor`, `head_fraction`, `chars_per_token` |
 | `summarizer` | `hard_limit_tokens`, `chunk_tokens`, `prompt` |

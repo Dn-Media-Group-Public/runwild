@@ -62,7 +62,7 @@ blocks. A kernel crash is a runner crash: the host restarts the runner process t
 ## Transcript (`host/transcript.py`)
 
 The model sees an IPython session as alternating chat messages: assistant = the code the model
-wrote (a surrounding ```` ``` ```` / ```` ```python ```` fence is stripped before running), user
+wrote (echoed `In [n]:` / `...:` prompts and markdown fences are stripped before running, `strip_fence` in `host/loop.py`; the `system_prompt` config option asks the model not to emit them), user
 = output + the next prompt (`In [n+1]: `, or `ipdb> `). The first user message holds the
 **preamble cells** (the "system prompt": real cells, default
 `from runwild import human, softtimeout, clear; await human.ask("What would you like help with?")`),
