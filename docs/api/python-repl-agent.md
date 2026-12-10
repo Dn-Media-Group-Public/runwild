@@ -13,7 +13,7 @@ their names and `help(...)`.
 | `await human.ask(prompt) -> str` | Show `prompt` to the human and wait for the answer. Does not count towards the soft timeout. `HumanInterrupt` is raised inside the call if the human interrupts. |
 | `human.tell(text)` | Show `text` to the human. Returns immediately; awaiting the result is optional. |
 | `clear()` | Start the visible transcript afresh (preamble copy + this cell). Takes effect when the cell ends. Variables, imports and the execution counter are kept. |
-| `softtimeout(seconds)` / `softtimeout(None)` | Seconds a cell may run before IPython's debugger (`ipdb> `) opens; `None` turns it off. Lasts until called again. Default from `config.json` (120). |
+| `softtimeout(seconds)` / `softtimeout(None)` | Seconds a cell may run before IPython's debugger (`ipdb> `) opens; `None` turns it off. Lasts until called again. Default from `config.yaml` (120). |
 | `Read(file_path, offset=None, limit=None)` | Prints the file `cat -n` style (1-based `offset`, `limit` lines, default 2000; long lines cut). Returns `None`. Records the file's `(mtime, size)`; partial reads count. Raises `FileNotFoundError("File does not exist.")` / `ValueError` for binary files. |
 | `Edit(file_path, old_string, new_string, replace_all=False)` | Exact-string replace (straight/curly quotes equivalent); prints `The file … has been updated.` + a `cat -n` snippet. Raises `ValueError` with Claude Code's wording if not found, not unique without `replace_all`, or unchanged. Keeps CRLF. |
 | `Write(file_path, content)` | Creates (with parent dirs) or overwrites a file. Prints a message. Returns `None`. |
@@ -66,14 +66,14 @@ runwild [--web] [--port N] [--workspace DIR] [--network restricted|unrestricted|
         [--gvisor auto|on|off] [--nfs auto|on|off] [--config FILE]
 ```
 
-`--network`, `--gvisor`, `--nfs` and the workspace are fixed per session; `config.json` only holds
+`--network`, `--gvisor`, `--nfs` and the workspace are fixed per session; `config.yaml` only holds
 their defaults (`defaults.*`).
 
-## `~/.runwild/config.json`
+## `~/.runwild/config.yaml`
 
 Typed definition and JSON Schema: `host/config.py` (`Config.schema()`); the models have no defaults.
-Every default lives in the packaged `host/config.json` (prompts included). Layers, lowest first:
-packaged defaults, `~/.runwild/config.json` (required), optional `./.runwild/config.json` (cwd at
+Every default lives in the packaged `host/config.yaml` (prompts included). Layers, lowest first:
+packaged defaults, `~/.runwild/config.yaml` (required), optional `./.runwild/config.yaml` (cwd at
 startup). Deep merge: dicts merge recursively, lists and scalars are replaced (a local `preamble`
 replaces the global one). `llm.model` has no default and must come from a user file. Main sections:
 

@@ -1,4 +1,4 @@
-"""Schema-driven settings editor model (terminal UI): flattens ``config.json``'s JSON Schema into
+"""Schema-driven settings editor model (terminal UI): flattens ``config.yaml``'s JSON Schema into
 rows (tree, nested objects, lists of strings) and builds validated updates. Secrets (writeOnly)
 are masked and replaced only by typing a new value. ``defaults`` (fixed per session) is not editable."""
 from __future__ import annotations

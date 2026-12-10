@@ -20,10 +20,10 @@ def parse(argv=None):
     ap.add_argument("--web", action="store_true", help="serve the web UI on 127.0.0.1 instead of the terminal UI")
     ap.add_argument("--port", type=int, default=0, help="web UI port (default: random free port)")
     ap.add_argument("--workspace", default=".", help="project directory, mounted at /workspace (default: cwd)")
-    ap.add_argument("--network", choices=["restricted", "unrestricted", "none"], help="default from config.json (restricted)")
+    ap.add_argument("--network", choices=["restricted", "unrestricted", "none"], help="default from config.yaml (restricted)")
     ap.add_argument("--gvisor", choices=["auto", "on", "off"])
     ap.add_argument("--nfs", choices=["auto", "on", "off"])
-    ap.add_argument("--config", help="config file (default ~/.runwild/config.json)")
+    ap.add_argument("--config", help="config file (default ~/.runwild/config.yaml)")
     return ap.parse_args(argv)
 
 

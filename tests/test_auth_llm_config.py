@@ -1,4 +1,4 @@
-import asyncio, json, threading, urllib.parse
+import asyncio, json, yaml, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import httpx, pytest
 from host import auth as auth_mod
@@ -123,11 +123,11 @@ def test_dcr_login_then_refresh_and_concurrent_instances(server, tmp_path, monke
 
 
 def test_config_update_saves_and_keeps_secrets(tmp_path):
-    p = tmp_path / "config.json"
+    p = tmp_path / "config.yaml"
     p.write_text(json.dumps({"llm": {"model": "m", "auth": {"api_key": "sekret"}}}))
     c = Config.load(p)
     c.update({"llm": {"model": "m2", "auth": {"api_key": ""}}, "preamble": ["x = 1", "y = 2"]})
-    d = json.loads(p.read_text())
+    d = yaml.safe_load(p.read_text())
     assert d["llm"]["model"] == "m2" and d["llm"]["auth"]["api_key"] == "sekret" and d["preamble"] == ["x = 1", "y = 2"]
     assert oct(p.stat().st_mode)[-3:] == "600"
     with pytest.raises(Exception):
@@ -144,10 +144,10 @@ def test_config_layering(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     c = Config.load(g)
     assert c._path == g and c.compaction.high_tokens == 150_000 and "CLAUDE.md" in c.preamble[1]
-    c.update({"softtimeout": 8}); assert json.loads(g.read_text())["llm"]["auth"]["api_key"] == "sekret"
-    loc = tmp_path / ".runwild" / "config.json"; loc.parent.mkdir(); loc.write_text(json.dumps({"llm": {"model": "x"}}))
+    c.update({"softtimeout": 8}); assert yaml.safe_load(g.read_text())["llm"]["auth"]["api_key"] == "sekret"
+    loc = tmp_path / ".runwild" / "config.yaml"; loc.parent.mkdir(); loc.write_text(json.dumps({"llm": {"model": "x"}}))
     c = Config.load(g)
     assert c._path == loc and c.llm.model == "x" and c.llm.auth.api_key == "sekret" and c.softtimeout == 8
     c.update({"softtimeout": 9, "llm": {"auth": {"api_key": ""}}})
-    assert json.loads(loc.read_text()) == {"llm": {"model": "x"}, "softtimeout": 9}     # diff only, no secret
-    assert json.loads(g.read_text())["softtimeout"] == 8
+    assert yaml.safe_load(loc.read_text()) == {"llm": {"model": "x"}, "softtimeout": 9}     # diff only, no secret
+    assert yaml.safe_load(g.read_text())["softtimeout"] == 8

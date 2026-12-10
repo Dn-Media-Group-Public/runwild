@@ -1,17 +1,17 @@
-"""Config: packaged ``config.json`` (all defaults) < ``~/.runwild/config.json`` < ``./.runwild/config.json``.
+"""Config: packaged ``config.yaml`` (all defaults) < ``~/.runwild/config.yaml`` < ``./.runwild/config.yaml``.
 One typed definition -> validation and JSON Schema for the settings editors. Secrets are ``writeOnly`` (shown masked, replaced only by typing a new value)."""
 from __future__ import annotations
 
-import json
 import os
 from importlib import resources
 from pathlib import Path
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, Field, PrivateAttr
 
 HOME = Path(os.environ.get("RUNWILD_HOME", "~/.runwild")).expanduser()
-CONFIG_PATH = HOME / "config.json"
+CONFIG_PATH = HOME / "config.yaml"
 TOKENS_PATH = HOME / "tokens.json"
 
 def secret(**kw):
@@ -89,7 +89,7 @@ class Config(BaseModel):
 
     @staticmethod
     def packaged() -> dict:
-        return json.loads(resources.files("host").joinpath("config.json").read_text())
+        return yaml.safe_load(resources.files("host").joinpath("config.yaml").read_text())
 
     @classmethod
     def build(cls, *layers: dict) -> "Config":
@@ -103,10 +103,10 @@ class Config(BaseModel):
     def load(cls, path: Path = CONFIG_PATH) -> "Config":
         if not path.exists():
             raise SystemExit('%s not found. Create it, e.g.:\n{"llm": {"model": "gpt-4.1", "auth": {"api_key": "sk-..."}}}' % path)
-        base = deep_merge(cls.packaged(), json.loads(path.read_text()))
-        local = Path.cwd() / ".runwild" / "config.json"          # resolved now, not at import
+        base = deep_merge(cls.packaged(), yaml.safe_load(path.read_text()))
+        local = Path.cwd() / ".runwild" / "config.yaml"          # resolved now, not at import
         if local.exists() and local.resolve() != path.resolve():
-            cfg = cls.model_validate(deep_merge(base, json.loads(local.read_text())))
+            cfg = cls.model_validate(deep_merge(base, yaml.safe_load(local.read_text())))
             cfg._path, cfg._global = local, cls.model_validate(base).model_dump()
         else:
             cfg = cls.model_validate(base)
@@ -122,7 +122,7 @@ class Config(BaseModel):
         tmp = path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
+            yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
         os.replace(tmp, path)
 
     def update(self, new: dict) -> None:
