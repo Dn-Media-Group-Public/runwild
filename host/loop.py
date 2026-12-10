@@ -310,5 +310,5 @@ class Agent:
             if self.in_pdb:
                 self.client.interrupt("immediate", DEFAULT_PYTHON_INTERRUPT)
                 self.runner_interrupted = True
-        elif self.phase == "runner" and (immediate or self.in_pdb):
+        elif self.phase == "runner" and (immediate or self.in_pdb or self.chat.asks):   # a cell parked in human.ask never ends by itself
             self.client.interrupt("immediate", DEFAULT_PYTHON_INTERRUPT)
