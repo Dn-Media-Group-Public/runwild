@@ -151,6 +151,12 @@ def command(chat, m):
         asyncio.ensure_future(chat.run_python(m["code"]))
     elif c == "end_python":
         chat.end_python()
+    elif c == "debug":
+        chat.debug()
+    elif c == "debug_input":
+        chat.debug_input(m["line"])
+    elif c == "end_debug":
+        chat.end_debug()
     elif c == "choose":
         chat.choose(m["choice"])
     elif c == "interrupt_cell":     # Python mode: stop the human's own running cell

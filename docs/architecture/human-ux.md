@@ -32,12 +32,20 @@ green; kernel output is plain, stderr red.
 
 Ctrl-C (terminal) / Ctrl-C or Cancel (web) opens the pause prompt **and** holds the loop:
 
-`Interrupt immediately (I) / at end of turn (E) / run Python (P)>`
+`Interrupt immediately (I) / at end of turn (E) / run Python (P) / Debug (D)>`
 
 * `I`/`E`: ask for a message, send `HumanInterrupt`, release the hold. During an LLM call both
   mean "at the start of the next cell".
 * `P`: with a cell running asks `immediately (I) / at end of turn (E)?` (`I` interrupts with the
   fixed text `Interrupted by the human to run Python`), otherwise starts Python mode at once.
+* `D`: **Debug mode**, pdb at once with the human typing the commands (prompt `ipdb> `, one line per
+  Enter, output streams into the cell). The loop stays held and the soft timer is paused for the whole
+  session. With a cell running, pdb opens at its interrupted frame (as the soft timeout does; `c`/ESC continue
+  the cell, `q` raises `BdbQuit`). Otherwise a human cell `import pdb; pdb.set_trace()` runs (visible to the
+  model like any Python-mode cell); `c`, `q` or ESC end it and `q` shows no traceback. A model cell caught in
+  `D` is the only model cell whose pdb the human answers; a human cell that hits `pdb.set_trace()` /
+  `breakpoint()` always lands the human at the prompt. Limit: with the model sitting in its own pdb, `D`
+  interrupts that cell and debugs from a fresh cell. See also: [Plan: Ctrl-C pdb](../implemented-plans/ctrl-c-pdb.md)
 * ESC / Cancel: back out and release. Second Ctrl-C at the prompt: `Exit the entire program? (Y/N)`.
 
 **Python mode**: cells run in the same kernel and counter, shown to the model as ordinary

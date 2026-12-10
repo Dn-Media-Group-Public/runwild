@@ -103,3 +103,30 @@ def test_decision_prompt_shows_error_and_survives_settings():
 def test_display_clean_strips_ansi_resolves_cr_expands_tabs():
     from host.render import clean
     assert clean("\x1b[31mred\x1b[0m\n10%\r50%\r100%\r\na\tb\r\n") == "red\n100%\na       b\n"
+
+
+def test_debug_key_drives_a_running_cells_pdb():
+    async def go():
+        cfg = Config.model_validate({"llm": {"model": "m"}, "preamble": PRE})
+        chat = Chat(cfg)
+        llm = FakeLLM(["import time\nfor i in range(200): time.sleep(0.1)\nprint('fin')"])
+        agent = Agent(cfg, chat, llm, LocalSession("0"), log=HistoryLog(tempfile.mkdtemp()))
+        with create_pipe_input() as inp:
+            ui = TerminalUI(chat, input=inp, output=DummyOutput())
+            uitask = asyncio.ensure_future(ui.run())
+            atask = asyncio.ensure_future(agent.run())
+            await wait_for(lambda: chat.asks)
+            inp.send_text("go\r")
+            await wait_for(lambda: agent.phase == "runner" and agent.n >= 2)
+            inp.send_text("\x03"); await wait_for(lambda: ui.mode == "pause")
+            assert "Debug (D)" in ui._prompt()
+            inp.send_text("d")
+            await wait_for(lambda: ui.mode == "debug" and agent.pdb_pending)
+            assert ui._prompt() == "ipdb> " and not chat.go.is_set()
+            inp.send_text("p i >= 0\r")
+            await wait_for(lambda: "True" in "".join(c[1] for it in chat.items if it.get("n") == 2 for c in it["chunks"]))
+            inp.send_text("\x1b")                                   # ESC = c
+            await wait_for(lambda: ui.mode == "idle" and chat.go.is_set() and agent.n >= 3)
+            assert "ipdb> p i >= 0" in "".join(m["content"] for m in agent.t.render())
+            atask.cancel(); uitask.cancel(); await agent.session.stop()
+    asyncio.run(go())

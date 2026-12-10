@@ -61,8 +61,8 @@ class RunnerClient:
         except Exception:
             pass
 
-    def execute(self, code):
-        self.notify("execute", code=code)
+    def execute(self, code, swallow_bdbquit=False):
+        self.notify("execute", code=code, **({"swallow_bdbquit": True} if swallow_bdbquit else {}))
 
     def interrupt(self, kind, message):
         self.notify("interrupt", kind=kind, message=message)

@@ -199,3 +199,45 @@ def test_llm_errors_retry_decide_and_forced_clear():
         assert "__msg__ = " not in text and "x += 1" not in text
         assert any(i["type"] == "tell" and i["text"] == "THE SUMMARY" for i in chat.items)   # the human sees it too
     asyncio.run(go())
+
+
+def test_human_debug_idle_cell_and_running_cell():
+    async def slow(messages):
+        await asyncio.sleep(1)
+        return "print('stale')"
+
+    async def go():
+        cfg, chat, agent, llm, _ = make(["import time\nfor i in range(100): time.sleep(0.1)\nprint('fin')", slow], softtimeout="0")
+        h = asyncio.ensure_future(human_answers(chat, ["go"]))
+        task = asyncio.ensure_future(agent.run())
+        async def until(c):
+            for _ in range(400):
+                if c(): return
+                await asyncio.sleep(0.05)
+            raise AssertionError("timeout")
+        try:
+            # running cell: D hands its pdb to the human, the gate stays held, c continues
+            await until(lambda: agent.phase == "runner" and agent.n >= 2)
+            chat.pause()
+            chat.debug()
+            await until(lambda: agent.pdb_pending)
+            assert agent.human_debug and not chat.go.is_set() and chat.debug_mode
+            chat.debug_input("p i >= 0")
+            await until(lambda: agent.pdb_pending)
+            chat.end_debug()
+            await until(lambda: chat.go.is_set() and agent.phase != "runner" and agent.n >= 3)
+            assert not chat.debug_mode and not agent.human_debug
+            text = "".join(m["content"] for m in agent.t.render())
+            assert "ipdb> p i >= 0\nTrue" in text and "fin" in text
+            # idle: a human cell `pdb.set_trace()`; q is not a spurious error for the model
+            await until(lambda: len(llm.seen) == 2 and agent.phase == "llm")
+            chat.pause()
+            chat.debug()
+            await until(lambda: agent.pdb_pending)
+            chat.debug_input("q")
+            await until(lambda: chat.go.is_set() and llm.exhausted and not chat.debug_mode)
+            text = "".join(m["content"] for m in agent.t.render())
+            assert "stale" not in text and "import pdb; pdb.set_trace()" in text and "BdbQuit" not in text
+        finally:
+            h.cancel(); task.cancel(); await agent.session.stop()
+    asyncio.run(go())

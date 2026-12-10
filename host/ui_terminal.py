@@ -29,7 +29,7 @@ SIDEBAR_W = 34
 class TerminalUI:
     def __init__(self, chat, input=None, output=None):
         self.chat = chat
-        self.mode = "idle"            # idle | pause | pause_msg | python_when | python | python_busy | decision | exit | settings | edit
+        self.mode = "idle"            # idle | pause | pause_msg | python_when | python | python_busy | debug | decision | exit | settings | edit
         self.pending_kind = None      # 'immediate' | 'deferred' while asking for the interrupt message
         self.stash = ""
         self.scroll = None            # None = follow the tail; else first visible line
@@ -99,9 +99,11 @@ class TerminalUI:
 
     def _prompt(self):
         m, s = self.mode, self.chat.status()
+        if m == "debug":
+            return "ipdb> "
         if m == "idle":
             return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting; Ctrl-C to interrupt) "
-        return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P)> ",
+        return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P) / Debug (D)> ",
                 "pause_msg": "Message to the model> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",
                 "python": "In [%d]: " % s["facts"]["n"], "python_busy": "",
@@ -147,6 +149,10 @@ class TerminalUI:
                 self._leave_pause(resume=True)
             elif self.mode == "exit":
                 self._enter("pause")
+            elif self.mode == "debug":
+                self.input.text = ""
+                self.chat.end_debug()
+                self._sync()
             elif self.mode == "python":
                 self.input.text = ""
                 self.mode = "idle"
@@ -176,7 +182,7 @@ class TerminalUI:
                 if self.scroll + (self.history.render_info.window_height if self.history.render_info else 0) >= self._cursor_tail():
                     self.scroll = None
 
-        for key in "iepIEP":
+        for key in "iepdIEPD":
             @kb.add(key, filter=m("pause", "python_when"))
             def _(e, k=key):
                 self._pause_key(k.lower())
@@ -228,7 +234,7 @@ class TerminalUI:
         def _(e):
             self._commit_edit()
 
-        @kb.add("enter", filter=m("idle", "pause_msg", "python", "edit"))
+        @kb.add("enter", filter=m("idle", "pause_msg", "python", "edit", "debug"))
         def _(e):
             text = self.input.text
             if self.mode == "idle":
@@ -242,6 +248,9 @@ class TerminalUI:
                 self.mode = "idle"
                 self.chat.interrupt(kind, text)
                 self.input.text = self._ask_stash()
+            elif self.mode == "debug":
+                self.input.text = ""
+                self.chat.debug_input(text)
             elif self.mode == "python":
                 self._python_enter(text)
             elif self.mode == "edit":
@@ -296,6 +305,10 @@ class TerminalUI:
                     self.mode = "python_when"
                 else:
                     asyncio.ensure_future(self._begin_python(True))
+            elif k == "d":
+                self.mode = "debug"
+                self.input.text = ""
+                self.chat.debug()
         elif self.mode == "python_when":
             asyncio.ensure_future(self._begin_python(k == "i"))
 
@@ -381,6 +394,11 @@ class TerminalUI:
 
     def _sync(self):
         """Modes that follow chat state: the decision prompt appears and disappears by itself."""
+        if self.chat.debug_mode and self.mode in ("python_busy", "idle", "python"):
+            self.input.text, self.mode = "", "debug"
+        elif not self.chat.debug_mode and self.mode == "debug":
+            self.mode = "python" if self.chat.python_mode else "idle"
+            self.input.text = self._ask_stash()
         d = self.chat.decision
         if d and self.mode in ("idle", "python"):
             self.stash, self.input.text, self.mode = self.input.text, "", "decision"

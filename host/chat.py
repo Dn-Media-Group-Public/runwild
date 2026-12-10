@@ -2,7 +2,7 @@
 
 out: ``events()`` (single subscriber), ``snapshot()``
 in:  ``answer``, ``pause``, ``resume``, ``interrupt``, ``begin_python`` / ``run_python`` /
-     ``end_python``, ``choose``, ``update_settings``, ``exit``
+     ``end_python``, ``debug`` / ``debug_input`` / ``end_debug``, ``choose``, ``update_settings``, ``exit``
 
 ``items`` is the raw, full, append-only history pane: cells (kernel output), tell, ask/answer, bars.
 With no UI attached everything still accumulates in ``items``; a UI rebuilds from ``snapshot()``.
@@ -30,6 +30,9 @@ class Chat:
         self.asks: dict = {}                # ask id -> item (pending, in order)
         self.pause_open = False
         self.python_mode = False
+        self.debug_mode = False             # the human types pdb commands (D, or a human cell hit pdb)
+        self.debug_holds = False            # D keeps the pause gate held until the session ends
+        self.debug_started = False          # ... and the session itself has begun (earlier cells ending do not count)
         self.decision = None                # {"error": str, "future": Future}
         self.login_url = None
         self.shell_busy = False
@@ -67,7 +70,7 @@ class Chat:
                 "usage": self.usage, "facts": self.facts, "model": self.cfg.llm.model,
                 "asks": [{"id": i["ask_id"], "prompt": i["prompt"]} for i in self.asks.values()],
                 "running": bool(self.agent and self.agent.phase == "runner" and not self.agent.in_pdb),
-                "pause_open": self.pause_open, "python_mode": self.python_mode, "login_url": self.login_url,
+                "pause_open": self.pause_open, "python_mode": self.python_mode, "debug_mode": self.debug_mode, "login_url": self.login_url,
                 "decision": {"error": self.decision["error"]} if self.decision else None,
                 "H": self.cfg.compaction.high_tokens, "L": self.cfg.compaction.low_tokens}
 
@@ -226,6 +229,51 @@ class Chat:
     def end_python(self):
         self.python_mode = False
         self.go.set()
+        self._status()
+
+    def debug(self):
+        """Pause prompt, D: open pdb at once for the human. A running cell is interrupted into pdb (as the soft
+        timeout does); otherwise the human runs ``pdb.set_trace()`` as a Python-mode cell (a task is returned).
+        The stop stays held until the session ends (``debug_ended``)."""
+        a = self.agent
+        self.pause_open, self.debug_mode, self.debug_holds = False, True, True
+        self._status()
+        if a.phase == "runner" and not a.in_pdb:
+            a.human_debug = self.debug_started = True
+            a.client.interrupt("debug", "")
+            return None
+        a.prepare_python(True)
+        return asyncio.ensure_future(self._debug_cell())
+
+    async def _debug_cell(self):
+        a = self.agent
+        await a.parked.wait()
+        self.debug_started = True
+        try:
+            await a.run_human_cell("import pdb; pdb.set_trace()", swallow_bdbquit=True)
+        finally:
+            a.end_debug()
+
+    def debug_input(self, line: str):
+        self.agent.debug_input(line)
+
+    def end_debug(self):
+        """ESC in debug mode: continue the cell (or end the D cell) and hand control back."""
+        self.agent.end_debug(send_continue=True)
+
+    def set_debug(self, on: bool):
+        if self.debug_mode != on:
+            self.debug_mode = on
+            self._status()
+
+    def debug_ended(self):
+        if self.debug_holds and not self.debug_started:
+            return
+        self.debug_mode = False
+        if self.debug_holds:
+            self.debug_holds = self.debug_started = False
+            if not self.python_mode:
+                self.go.set()
         self._status()
 
     def choose(self, choice: str):

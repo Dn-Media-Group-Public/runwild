@@ -1,7 +1,7 @@
 """In-container runner: an IPython shell behind one authenticated TCP port (JSON-RPC 2.0,
 one JSON object per line).
 
-host -> runner   execute{code}  interrupt{kind,message}  debug_input{line}
+host -> runner   execute{code,swallow_bdbquit?}  interrupt{kind,message}  debug_input{line}
 runner -> host   output{stream,text}  done{n,ok}  debug_prompt{text,prompt}
                  tell{text}  ask{prompt} (request)  cancel_ask{id}  clear{}
 
@@ -163,7 +163,7 @@ def make_shell(conn, capture):
     return shell
 
 
-async def run_cell(shell, conn, capture, code):
+async def run_cell(shell, conn, capture, code, swallow_bdbquit=False):
     _rt.cell_running = True
     runwild._arm()
     task = None
@@ -184,7 +184,10 @@ async def run_cell(shell, conn, capture, code):
             import bdb
             if isinstance(res.error_in_exec, bdb.BdbQuit):    # IPython swallows it; the model must see it
                 e = res.error_in_exec
-                shell.showtraceback(exc_tuple=(type(e), e, e.__traceback__))
+                if swallow_bdbquit:                           # ... unless it is the human's own `q`
+                    ok = True
+                else:
+                    shell.showtraceback(exc_tuple=(type(e), e, e.__traceback__))
         except asyncio.CancelledError as e:
             ok = False
             sys.stderr.write("CancelledError: %s\n" % (e.args[0] if e.args else ""))
@@ -262,6 +265,7 @@ def main():
     asyncio.set_event_loop(loop)
     _rt.loop, _rt.send, _rt.sync_output, _rt.user_ns = loop, conn.send, capture.sync, shell.user_ns
     runwild._install_signals()
+    runwild._patch_pdb()
     runwild._rt.soft_seconds = float(os.environ.get("RUNWILD_SOFTTIMEOUT", "120")) or None
     jobs = asyncio.Queue()
 
@@ -271,7 +275,9 @@ def main():
                 m = msg.get("method")
                 p = msg.get("params", {})
                 if m == "execute":
-                    loop.call_soon_threadsafe(jobs.put_nowait, p["code"])
+                    loop.call_soon_threadsafe(jobs.put_nowait, (p["code"], bool(p.get("swallow_bdbquit"))))
+                elif m == "interrupt" and p.get("kind") == "debug":
+                    runwild._debug_now()
                 elif m == "interrupt":
                     runwild._deliver_interrupt(p.get("message", ""))
                 elif m == "debug_input":
@@ -284,8 +290,8 @@ def main():
 
     async def main_loop():
         while True:
-            code = await jobs.get()
-            await run_cell(shell, conn, capture, code)
+            code, swallow = await jobs.get()
+            await run_cell(shell, conn, capture, code, swallow)
     loop.run_until_complete(main_loop())
 
 

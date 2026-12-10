@@ -95,14 +95,14 @@ function PauseCard({ st, send }) {
   const [step, setStep] = useState("choose"), [kind, setKind] = useState(null), [msg, setMsg] = useState("")
   const key = (e) => {
     if (e.key === "Escape") send({ cmd: "resume" })
-    else if (step === "choose") { const k = e.key.toLowerCase(); if (k === "i") pick("immediate"); else if (k === "e") pick("deferred"); else if (k === "p") python() }
+    else if (step === "choose") { const k = e.key.toLowerCase(); if (k === "i") pick("immediate"); else if (k === "e") pick("deferred"); else if (k === "p") python(); else if (k === "d") send({ cmd: "debug" }) }
     else if (step === "when") { const k = e.key.toLowerCase(); if (k === "i") send({ cmd: "begin_python", immediate: true }); else if (k === "e") send({ cmd: "begin_python", immediate: false }) }
   }
   const pick = (k) => { setKind(k); setStep("msg") }
   const python = () => (st.running ? setStep("when") : send({ cmd: "begin_python", immediate: true }))
   return (
     <div className="card" tabIndex={0} autoFocus onKeyDown={key} ref={(el) => el && step !== "msg" && el.focus()}>
-      {step === "choose" && <>Interrupt immediately <button onClick={() => pick("immediate")}>(I)</button> / at end of turn <button onClick={() => pick("deferred")}>(E)</button> / run Python <button onClick={python}>(P)</button> <button onClick={() => send({ cmd: "resume" })}>Cancel (ESC)</button></>}
+      {step === "choose" && <>Interrupt immediately <button onClick={() => pick("immediate")}>(I)</button> / at end of turn <button onClick={() => pick("deferred")}>(E)</button> / run Python <button onClick={python}>(P)</button> / Debug <button onClick={() => send({ cmd: "debug" })}>(D)</button> <button onClick={() => send({ cmd: "resume" })}>Cancel (ESC)</button></>}
       {step === "when" && <>Start Python immediately <button onClick={() => send({ cmd: "begin_python", immediate: true })}>(I)</button> / at end of turn <button onClick={() => send({ cmd: "begin_python", immediate: false })}>(E)</button></>}
       {step === "msg" && <><div>Message to the model ({kind === "immediate" ? "now" : "at the next cell"}):</div>
         <textarea autoFocus rows={3} value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") send({ cmd: "resume" }); if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send({ cmd: "interrupt", kind, message: msg }) } }} />
@@ -138,6 +138,18 @@ function PythonCard({ st, send, token }) {
       <div>In [{st.facts.n}]:</div>
       <textarea autoFocus rows={3} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); run() } }} />
       {busy && <button className="danger" onClick={() => send({ cmd: "interrupt_cell" })}>Interrupt cell</button>}
+    </div>
+  )
+}
+
+function DebugCard({ send }) {
+  const [text, setText] = useState("")
+  const go = () => { send({ cmd: "debug_input", line: text }); setText("") }
+  return (
+    <div className="card" onKeyDown={(e) => { if (e.key === "Escape") send({ cmd: "end_debug" }) }}>
+      <div>Debugger — Enter sends a pdb command, ESC continues and hands control back. <button onClick={() => send({ cmd: "end_debug" })}>Continue (ESC)</button></div>
+      <div>ipdb&gt;</div>
+      <textarea autoFocus rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go() } }} />
     </div>
   )
 }
@@ -207,7 +219,8 @@ export default function App() {
             <button onClick={() => setSettings(true)}>Switch model…</button>
             <button className="danger" onClick={() => send({ cmd: "choose", choice: "exit" })}>Exit</button></div>}
           {st.pause_open && <PauseCard st={st} send={send} />}
-          {st.python_mode && <PythonCard st={st} send={send} />}
+          {st.debug_mode && <DebugCard send={send} />}
+          {st.python_mode && !st.debug_mode && <PythonCard st={st} send={send} />}
           {ask && <div style={{ display: st.pause_open ? "none" : "block" }}><AskCard key={ask.id} ask={ask} send={send} minimize={() => setMin([...minimized, ask.id])} /></div>}
         </div>
       </div>

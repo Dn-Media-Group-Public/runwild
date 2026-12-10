@@ -112,3 +112,31 @@ def test_async_soft_timeout_quit(r):
     r.call("debug_input", line="q")
     o = r.collect(timeout=5)
     assert "CancelledError" in o["stderr"] and o["end"]["method"] == "done"
+
+
+def test_breakpoint_and_set_trace_use_the_debug_channel(r):
+    o = r.run("x = 5\nbreakpoint()\nprint('after', x)")
+    assert o["end"]["method"] == "debug_prompt" and o["end"]["params"]["prompt"] == "ipdb> "
+    r.call("debug_input", line="p x")
+    o = r.collect()
+    assert "5" in o["end"]["params"]["text"]
+    r.call("debug_input", line="c")
+    o = r.collect()
+    assert "after 5" in o["stdout"] and o["end"]["method"] == "done"
+
+
+def test_interrupt_debug_opens_pdb_and_swallow_bdbquit(r):
+    r.run("from runwild import softtimeout; softtimeout(None)", until=("done",))
+    r.call("execute", code="import time\nfor i in range(300): time.sleep(0.1)")
+    time.sleep(0.5)
+    r.call("interrupt", kind="debug", message="")
+    o = r.collect()
+    assert o["end"]["method"] == "debug_prompt"
+    r.call("debug_input", line="c")
+    r.call("interrupt", kind="immediate", message="enough")
+    assert "HumanInterrupt" in r.collect()["stderr"]
+    r.call("execute", code="import pdb; pdb.set_trace()", swallow_bdbquit=True)
+    assert r.collect()["end"]["method"] == "debug_prompt"
+    r.call("debug_input", line="q")
+    o = r.collect()
+    assert "BdbQuit" not in o["stderr"] and o["end"]["params"]["ok"] is True

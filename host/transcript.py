@@ -19,7 +19,7 @@ class Entry:
     id: int
     epoch: int
     kind: str                      # "python" | "pdb" | "banner"
-    author: str                    # "model" | "host" (preamble, human Python, synthetic cells)
+    author: str                    # "model" | "human" (Python mode, D) | "host" (preamble, synthetic cells)
     code: str = ""                 # input (banner: its text)
     prompt: str = ""               # prompt shown before the input: "In [3]: " / "ipdb> "
     n: int | None = None           # execution count

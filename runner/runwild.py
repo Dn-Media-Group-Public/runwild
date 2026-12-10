@@ -13,6 +13,7 @@ import asyncio
 import itertools
 import queue
 import signal
+import sys
 import threading
 
 __all__ = ["human", "clear", "softtimeout", "HumanInterrupt"]
@@ -203,6 +204,41 @@ def _make_pdb():
     p = RunwildPdb(stdin=io, stdout=io)
     io.pdb = p
     return p
+
+
+def _set_trace(frame=None):
+    """pdb.set_trace / breakpoint(): the debugger is driven over the debug_prompt channel."""
+    _rt.in_pdb = True
+    _disarm()
+    _make_pdb().set_trace(frame or sys._getframe(1))
+
+
+def _post_mortem(t=None):
+    t = t or sys.exc_info()[2]
+    if t is None:
+        raise ValueError("A valid traceback must be passed if no exception is being handled")
+    _rt.in_pdb = True
+    _disarm()
+    p = _make_pdb()
+    p.reset()
+    p.interaction(None, t)
+
+
+def _pm():
+    _post_mortem(getattr(sys, "last_traceback", None))
+
+
+def _patch_pdb():
+    """Stock pdb would read the (unconnected) stdin: route it over the debug channel instead."""
+    import pdb
+    pdb.set_trace, pdb.post_mortem, pdb.pm = _set_trace, _post_mortem, _pm
+    sys.breakpointhook = lambda *a, **k: _set_trace(sys._getframe(1))
+
+
+def _debug_now():
+    """Reader thread, interrupt{kind: debug}: open pdb at once, as the soft timeout would."""
+    if _rt.cell_running and not _rt.in_pdb:
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGALRM)
 
 
 def _on_alarm(signum, frame):

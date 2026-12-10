@@ -58,6 +58,11 @@ blocks. A kernel crash is a runner crash: the host restarts the runner process t
   `c` re-arms, `q` raises `BdbQuit`. For an async cell the debugger inspects only, and `q`
   cancels the cell. The timer is paused while the cell waits in `human.ask`. Known limit: a long
   blocking C call delays the prompt until it returns.
+* **Human-driven pdb**: the runner patches `pdb.set_trace`/`post_mortem`/`pm` and `breakpoint()` to the same
+  `RunwildPdb` (stock pdb would read the unconnected stdin). The host routes a `debug_prompt` by the cell's
+  author: `model` cell → the LLM; `human` cell (Python mode, Ctrl-C `D`) → the human; `host` cell → auto `c`.
+  `D` on a running model cell sets `Agent.human_debug` so that cell's prompts go to the human until `c`/`q`/ESC/
+  cell end. See also: [Plan: Ctrl-C pdb](../implemented-plans/ctrl-c-pdb.md)
 
 ### Workspace venv
 

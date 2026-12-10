@@ -59,6 +59,9 @@ class Agent:
         self.n = 1                       # next execution count
         self.phase = "idle"              # "llm" | "runner" | "idle"
         self.in_pdb = False
+        self.human_debug = False         # the human answers debug prompts of the running (model) cell
+        self.pdb_pending = False         # a debug_prompt is waiting for a line
+        self.cur = None                  # entry the running cell's output goes to
         self.deferred = None             # HumanInterrupt message to run as a cell before the next LLM call
         self.discard = False             # drop the reply of the LLM call in flight
         self.runner_interrupted = False
@@ -215,12 +218,12 @@ class Agent:
         await self.run_cell("clear(); print(__msg__); human.tell(__msg__)", "host")
 
     # ------------------------------------------------------------------ cells
-    async def run_cell(self, code, author, pinned=False):
+    async def run_cell(self, code, author, pinned=False, swallow_bdbquit=False):
         e = first = self._open(code, "python", author, self.t.next_prompt, self.n, pinned)
         self.phase, self.clear_flag, self.runner_interrupted = "runner", False, False
         self.chat.set_state("Python")
-        self.client.execute(code)
-        kind = await self.pump(e, auto_continue=author != "model")
+        self.client.execute(code, swallow_bdbquit)
+        kind = await self.pump(e, author)
         while kind == "pdb":
             self._close(e)
             self.in_pdb = True
@@ -235,8 +238,9 @@ class Agent:
                 self.client.debug_input(strip_fence(reply).strip())
             self.phase = "runner"
             self.chat.set_state("pdb" if reply is not None else "Python")
-            kind = await self.pump(e)
+            kind = await self.pump(e, "model")
         self.in_pdb = False
+        self.end_debug()
         self._close(e)
         if kind == "died":
             await self.restart_kernel()
@@ -255,8 +259,11 @@ class Agent:
         self.log.entry(e)
         self.chat.cell_close(e)
 
-    async def pump(self, e, auto_continue=False):
-        """Collect runner events into ``e`` until the cell is done, paused in pdb, or the kernel died."""
+    async def pump(self, e, author):
+        """Collect runner events into ``e`` until the cell is done, paused in pdb (for the model), or the kernel died.
+        A debug prompt goes to the human for human cells (or after D on a model cell), to the model for
+        model cells, and is answered ``c`` for host cells."""
+        self.cur = e
         while True:
             m, p = await self.client.events.get()
             if m == "output":
@@ -268,7 +275,14 @@ class Agent:
             elif m == "clear":
                 self.clear_flag = True
             elif m == "debug_prompt":
-                if auto_continue:            # human / host cells: nobody to type pdb commands
+                if author == "human" or (author == "model" and self.human_debug):
+                    text = p["text"] + p["prompt"]
+                    e.add("stdout", text)
+                    self.chat.cell_output(e, "stdout", text)
+                    self.pdb_pending = True
+                    self.chat.set_debug(True)
+                    continue
+                if author == "host":         # nobody to type pdb commands
                     self.client.debug_input("c")
                     continue
                 e.add("stdout", p["text"])
@@ -276,16 +290,39 @@ class Agent:
                 self.t.next_prompt = p["prompt"]
                 return "pdb"
             elif m == "done":
+                self.end_debug()
                 self.n = p["n"] + 1
                 self.t.next_prompt = "In [%d]: " % self.n
                 self.chat.set_fact(n=self.n)
                 return "done"
             elif m == "closed":
+                self.end_debug()
                 return "died"
 
-    async def run_human_cell(self, code):
+    # ------------------------------------------------------------------ human-driven pdb
+    def debug_input(self, line):
+        """The human's line for a pending debug prompt (echoed into the cell like a terminal would)."""
+        if not self.pdb_pending:
+            return
+        self.pdb_pending = False
+        if self.cur is not None:
+            self.cur.add("stdout", line + "\n")
+            self.chat.cell_output(self.cur, "stdout", line + "\n")
+        self.client.debug_input(line)
+        words = line.split()
+        if words and words[0] in ("c", "cont", "continue", "q", "quit", "exit"):
+            self.end_debug()
+
+    def end_debug(self, send_continue=False):
+        """The human's pdb session is over (c / q / ESC / cell done)."""
+        if send_continue and self.pdb_pending:
+            self.debug_input("c")
+        self.human_debug = self.pdb_pending = False
+        self.chat.debug_ended()
+
+    async def run_human_cell(self, code, swallow_bdbquit=False):
         """Python mode: the human's cell in the same kernel, shown to the model as an ordinary cell."""
-        await self.run_cell(code, "host")
+        await self.run_cell(code, "human", swallow_bdbquit=swallow_bdbquit)
         self.chat.set_state("human")
 
     # ------------------------------------------------------------------ interrupts

@@ -40,7 +40,7 @@ runner → host
 |---|---|---|
 | `output` | `stream` (`stdout`/`stderr`/`result`), `text` | Notification. `result` is `Out[n]: repr`. |
 | `done` | `n`, `ok` | The cell with execution count `n` finished. |
-| `debug_prompt` | `text`, `prompt` | Soft timeout: the debugger waits. `text` is the debugger output since the last prompt; `prompt` is `ipdb> `. |
+| `debug_prompt` | `text`, `prompt` | Soft timeout, `D`, `pdb.set_trace()` or `breakpoint()` (patched to use this channel): the debugger waits. `text` is the debugger output since the last prompt; `prompt` is `ipdb> `. |
 | `tell` | `text` | |
 | `ask` | `prompt` | **Request** (has `id`); several may be outstanding. |
 | `cancel_ask` | `id` | The `ask` was interrupted. |
@@ -84,7 +84,19 @@ All requests need the start-up token (`?token=…` once, then a cookie).
 
 | Route | |
 |---|---|
-| `GET /ws` | WebSocket. First message `{"ev": "snapshot", items, status}`, then `item`, `append`, `status`, `error` events. Commands: `answer`, `pause`, `resume`, `interrupt`, `begin_python`, `run_python`, `end_python`, `choose`, `interrupt_cell`, `exit`. |
+| `GET /ws` | WebSocket. First message `{"ev": "snapshot", items, status}`, then `item`, `append`, `status`, `error` events. Commands: `answer`, `pause`, `resume`, `interrupt`, `debug`, `debug_input` (`line`), `end_debug`, `begin_python`, `run_python`, `end_python`, `choose`, `interrupt_cell`, `exit`. |
 | `GET/POST /api/settings` | JSON Schema + uiSchema + data / apply an edit (422 on validation errors). |
 | `GET /api/models` | Model ids from the endpoint's `/models`. |
 | `POST /api/check_complete` | IPython's input completeness check for Python mode. |
+
+## Debugger (Ctrl-C `D`)
+
+See also: [Plan: Ctrl-C pdb](../implemented-plans/ctrl-c-pdb.md)
+
+* host → runner `interrupt{kind: "debug"}`: open pdb at once at the running cell's frame (the soft-timeout
+  path); ignored if no cell runs or pdb is already open. `execute{code, swallow_bdbquit: true}`: a `BdbQuit`
+  ending the cell is not reported as an error.
+* `pdb.set_trace()`, `pdb.post_mortem()`, `pdb.pm()` and `breakpoint()` use the `debug_prompt` / `debug_input`
+  channel. Who answers follows the cell's author (model: the LLM, human: the human, host: auto `c`).
+* `Chat.debug()` (pause prompt `D`; returns a task when it starts a human cell), `Chat.debug_input(line)`,
+  `Chat.end_debug()`; status field `debug_mode`.

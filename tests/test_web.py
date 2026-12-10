@@ -16,6 +16,8 @@ class FakeAgent:
     phase, in_pdb = "idle", False
     def __init__(self): self.client = Rec(); self.interrupts = []
     def on_interrupt(self, kind, msg): self.interrupts.append((kind, msg))
+    def debug_input(self, line): self.debug_lines = getattr(self, "debug_lines", []) + [line]
+    def end_debug(self, send_continue=False): self.ended = True
 
 
 def setup():
@@ -51,8 +53,11 @@ def test_websocket_snapshot_events_and_commands():
         assert chat.agent.client.sent == [(5, "this one")]
         ws.send_json({"cmd": "pause"})
         assert ws.receive_json()["pause_open"] is True and not chat.go.is_set()
+        ws.send_json({"cmd": "debug_input", "line": "p x"})
+        ws.send_json({"cmd": "end_debug"})
         ws.send_json({"cmd": "interrupt", "kind": "deferred", "message": "hey"})
         assert chat.agent.interrupts == [("deferred", "hey")]
+        assert chat.agent.debug_lines == ["p x"] and chat.agent.ended
     with pytest.raises(Exception):      # foreign origin (another web page on this machine)
         with c.websocket_connect("/ws", headers={"origin": "http://evil.example", "cookie": "runwild_token=" + TOKEN}):
             pass
