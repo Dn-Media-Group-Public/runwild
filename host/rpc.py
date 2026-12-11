@@ -12,17 +12,9 @@ class RunnerClient:
         self._task = asyncio.ensure_future(self._read())
 
     @classmethod
-    async def connect(cls, host, port, token, timeout=30):
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        while True:
-            try:
-                reader, writer = await asyncio.open_connection(host, port, limit=2**26)
-                break
-            except OSError:
-                if loop.time() > deadline:
-                    raise
-                await asyncio.sleep(0.2)
+    async def connect(cls, open_stream, token):
+        """open_stream() -> (reader, writer) to the runner; retrying is its job."""
+        reader, writer = await open_stream()
         writer.write((json.dumps({"jsonrpc": "2.0", "id": 0, "method": "auth", "params": {"token": token}}) + "\n").encode())
         line = await reader.readline()
         if not line or json.loads(line).get("result") is not True:

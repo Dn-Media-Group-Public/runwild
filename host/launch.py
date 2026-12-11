@@ -23,6 +23,18 @@ from .rpc import RunnerClient
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER_PORT = 7777
+# stdio <-> runner socket, run inside the container; retries until the runner listens (up to 30s)
+RELAY = """import os,socket,sys,threading,time
+for _ in range(150):
+    try: s = socket.create_connection(("127.0.0.1", %d)); break
+    except OSError: time.sleep(0.2)
+else: sys.exit(1)
+def up():
+    while (d := os.read(0, 65536)): s.sendall(d)
+    s.shutdown(socket.SHUT_WR)
+threading.Thread(target=up, daemon=True).start()
+while (d := s.recv(65536)): os.write(1, d)
+"""
 PROXY_IMAGE = "runwild-sandbox-proxy:latest"
 PORT_LIST_RE = re.compile(r"^(\d{1,5})(,\d{1,5})*$")
 PREFIX = "runwild-sandbox"
@@ -329,11 +341,19 @@ class Sandbox:
             self.name, "/opt/venv/bin/python", "/opt/runwild/kernelrunner.py", env=env,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         try:
-            return await RunnerClient.connect(self.ip, RUNNER_PORT, self.token)
+            return await RunnerClient.connect(self.open_stream, self.token)
         except OSError as e:
             if await self.container_gone():
                 raise SessionGone("the sandbox container is gone")
             raise
+
+    async def open_stream(self):
+        """Reach the runner through `docker exec -i` (relay to localhost inside the container).
+        Container IPs are not routable from the host on Docker Desktop (macOS/Windows)."""
+        p = await asyncio.create_subprocess_exec(
+            "docker", "exec", "-i", "--user", self.user, self.name, "/opt/venv/bin/python", "-c", RELAY % RUNNER_PORT,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=2**26)
+        return p.stdout, p.stdin
 
     async def kill_runner(self):
         if self.proc and self.proc.returncode is None:
