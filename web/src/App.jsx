@@ -222,6 +222,8 @@ export default function App() {
     window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h)
   })
   const st = s.status
+  const needsModel = st && !st.model && !settings
+  useEffect(() => { if (needsModel) setSettings(true) }, [needsModel])   // unconfigured: open Settings
   if (!st) return <div style={{ padding: 20 }}>connecting …</div>
   const visible = st.asks.filter((a) => !minimized.includes(a.id))
   const ask = visible.find((a) => a.id === openId) || visible[0]

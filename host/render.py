@@ -18,10 +18,13 @@ def _frag(style, text, grey):
 
 
 def render_items(items):
+    """Fragments for the history; blocks are separated by a blank line, the text does not end in a newline
+    (the live prompt, if any, continues right after it, like a terminal)."""
     out = []
     answers = [it["answer"] for it in items if it["type"] == "ask" and it.get("answer")]
     last_bar = max((i for i, it in enumerate(items) if it["type"] == "bar"), default=-1)
     for idx, it in enumerate(items):
+        start = len(out)
         grey = idx < last_bar            # everything above the latest clear() bar
         t = it["type"]
         if t == "cell":
@@ -47,4 +50,10 @@ def render_items(items):
                 out.append(("", clean(p["prompt"] + continuation(p["code"])) + "\n"))
                 text = "".join(c[1] for c in p["chunks"] if c[0] in MODEL_STREAMS)
                 out.append(("", clean(text) + ("" if text.endswith("\n") or not text else "\n") + "\n"))
+        while len(out) > start and not out[-1][1].rstrip("\n"):
+            out.pop()
+        if len(out) > start:
+            out[-1] = (out[-1][0], out[-1][1].rstrip("\n"))
+            if start:
+                out.insert(start, ("", "\n\n"))
     return out

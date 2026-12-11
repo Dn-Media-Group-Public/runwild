@@ -31,7 +31,7 @@ class Auth(BaseModel):
 
 class LLM(BaseModel):
     base_url: str = Field(description="OpenAI-compatible API base URL.")
-    model: str = Field(description="Model name (required, no default).")
+    model: str = Field("", description="Model name (empty = not configured yet; the UI opens Settings at start).")
     auth: Auth
 
 
@@ -104,9 +104,8 @@ class Config(BaseModel):
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "Config":
-        if not path.exists():
-            raise SystemExit('%s not found. Create it, e.g.:\n{"llm": {"model": "gpt-4.1", "auth": {"api_key": "sk-..."}}}' % path)
-        base = deep_merge(cls.packaged(), yaml.safe_load(path.read_text()))
+        # a missing/empty file is fine: defaults load, the UI opens Settings (no model) and saving creates the file
+        base = deep_merge(cls.packaged(), (yaml.safe_load(path.read_text()) if path.exists() else None) or {})
         local = Path.cwd() / ".runwild" / "config.yaml"          # resolved now, not at import
         if local.exists() and local.resolve() != path.resolve():
             cfg = cls.model_validate(deep_merge(base, yaml.safe_load(local.read_text())))
