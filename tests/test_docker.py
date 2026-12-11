@@ -76,3 +76,16 @@ def test_nfs_workspace_hides_host_path():
         assert "False True" in text                                         # host path hidden, NFS visible
     asyncio.run(go())
     assert subprocess.run("docker ps -a --filter name=runwild-sandbox -q; docker volume ls --filter name=runwild-sandbox -q", shell=True, capture_output=True, text=True).stdout.strip() == ""
+
+
+def test_session_network_has_no_host_ip():
+    async def go():
+        sb = Sandbox(tempfile.mkdtemp(), Defaults(), network="none", nfs="off")
+        await sb.create_isolated_network()
+        try:
+            nid = subprocess.run(["docker", "network", "inspect", "-f", "{{.Id}}", sb.net_name], capture_output=True, text=True).stdout.strip()[:12]
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", "br-" + nid], capture_output=True, text=True).stdout
+            assert out.strip() == ""
+        finally:
+            await sb.stop()
+    asyncio.run(go())

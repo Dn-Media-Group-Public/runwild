@@ -30,9 +30,9 @@ host process (Python/asyncio)                         container (per session)
   optional NFS workspace helper (hides the host path from `/proc/self/mountinfo`).
 * **Network** (fixed per session, `--network`): `restricted` (default) = per-session bridge
   without masquerade + proxy container (TCP 80/443 only, private ranges blocked, dnsmasq,
-  bandwidth shaping); `unrestricted` = default bridge; `none` = per-session `--internal`
-  bridge, so the host can still reach the runner by IP while the container has no way out.
-  Nothing is published on the host.
+  bandwidth shaping); `unrestricted` = default bridge; `none` = per-session bridge with no
+  host IP and no proxy, so nothing is reachable. Session bridges use `inhibit_ipv4` and a /28 from
+  `subnet_pool`; the host reaches the runner via `docker exec`. Nothing is published on the host. See also: [Plan: Sandbox network isolation](../implemented-plans/sandbox-network-isolation.md)
 * The runner is started with `docker exec` (token via `-e RUNWILD_TOKEN`, copied from the host
   environment, so it is not in argv). It exits when the host connection drops; the container
   runs without a restart policy and is removed on exit (`Sandbox.stop`, `atexit`, SIGTERM/SIGHUP).
@@ -166,8 +166,8 @@ exclusive `flock` and re-read the file after taking it.
   HTTP and WebSocket, and checks the WebSocket `Origin`.
 * The model's code runs in the same process as the runner, so it can read the runner token; the
   token only guards against other containers/hosts on the session bridge.
-* The sandbox can reach the host's address on the session bridge (same as the jail); services bound
-  to `127.0.0.1` on the host (including the web UI) are not reachable from it.
+* In `restricted`/`none` the sandbox cannot reach host services (the bridge has no host address);
+  `unrestricted` uses the default bridge and can.
 * After a hard kill of the host (SIGKILL) the container keeps running until the next start's orphan
   cleanup removes it once it has exited; the runner itself exits when the connection drops.
 

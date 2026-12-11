@@ -2,15 +2,17 @@
 network + proxy container, optional NFS workspace helper, and the kernelrunner inside it.
 Ported from ../opencode-jail/src/index.ts (the spec for the exact flags).
 
-The host reaches the runner at the container's IP on the per-session network; nothing is
-published on the host. ``network=none`` uses an ``--internal`` network (host can connect, the
-container has no way out).
+The host talks to the runner via ``docker exec``; nothing is published on the host. Session networks
+are bridges with no host IP (``inhibit_ipv4``), so the sandbox's only neighbour is the filtering proxy
+(``restricted``) or nothing (``none``).
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import os
+import random
 import re
 import secrets
 import shutil
@@ -65,6 +67,13 @@ def free_port():
     port = s.getsockname()[1]
     s.close()
     return port
+
+
+def host_public_ips():
+    """Host's global IPv4 addresses (comma-separated): the proxy refuses them, they would loop back to the host."""
+    out = os.popen("ip -4 -o addr show scope global 2>/dev/null").read()
+    ips = [m for m in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out) if ipaddress.ip_address(m).is_global]
+    return ",".join(ips)
 
 
 async def detect_gvisor():
@@ -178,21 +187,39 @@ class Sandbox:
                          "-t", self.image, str(ROOT))
 
     # ------------------------------------------------------------------ network
+    async def create_isolated_network(self):
+        pool = ipaddress.ip_network(self.d.subnet_pool)
+        subnets = list(pool.subnets(new_prefix=28))
+        for _ in range(10):      # Docker rejects a subnet overlapping a network or local route: try another
+            rc, _, err = await docker("network", "create", "--driver", "bridge", "--subnet", str(random.choice(subnets)),
+                                      "--opt", "com.docker.network.bridge.enable_ip_masquerade=false",
+                                      "--opt", "com.docker.network.bridge.inhibit_ipv4=true", self.net_name, check=False)
+            if rc == 0:
+                break
+        else:
+            raise RuntimeError("could not create session network: " + err.strip())
+        # fail closed: an old Docker ignoring inhibit_ipv4 would leave the host reachable on the segment
+        nid = (await docker("network", "inspect", "--format", "{{.Id}}", self.net_name))[1].strip()[:12]
+        p = await asyncio.create_subprocess_exec("ip", "-4", "-o", "addr", "show", "dev", "br-" + nid,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await p.communicate()
+        if out.strip():
+            await docker("network", "rm", self.net_name, check=False)
+            raise RuntimeError("session network bridge has a host IPv4 address (Docker too old for inhibit_ipv4?): "
+                               + out.decode().strip())
     async def start_network(self):
         if self.network == "unrestricted":
             return []
+        # restricted / none: a bridge the host has no address on, so the sandbox can't reach host services
+        # (--internal would also stop the proxy forwarding out). No masquerade: the proxy does the NAT.
+        await self.create_isolated_network()
         if self.network == "none":
-            # --internal: the host can still reach the container's IP, the container has no way out
-            await docker("network", "create", "--driver", "bridge", "--internal", self.net_name)
             return ["--network", self.net_name]
-        # restricted: dedicated bridge, no masquerade; all egress goes through the filtering proxy
-        await docker("network", "create", "--driver", "bridge", "--opt",
-                     "com.docker.network.bridge.enable_ip_masquerade=false", self.net_name)
         d = self.d
         await docker("run", "-d", "--name", self.proxy_name, "--network", self.net_name, "--cap-add", "NET_ADMIN",
                      "--sysctl", "net.ipv4.ip_forward=1", "--security-opt", "no-new-privileges",
                      "-e", "BW_RATE=" + d.bw_rate, "-e", "BW_BURST=" + d.bw_burst, "-e", "BW_LATENCY=" + d.bw_latency,
-                     "-e", "ALLOWED_PORTS=" + d.allowed_ports, "-e", "BLOCKED_PORTS=" + d.blocked_ports, PROXY_IMAGE)
+                     "-e", "BLOCK_HOST_IPS=" + host_public_ips(), "-e", "ALLOWED_PORTS=" + d.allowed_ports, "-e", "BLOCKED_PORTS=" + d.blocked_ports, PROXY_IMAGE)
         await docker("network", "connect", "bridge", self.proxy_name)
         for _ in range(60):
             _, out, err = await docker("logs", self.proxy_name, check=False)

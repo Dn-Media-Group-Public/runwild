@@ -72,6 +72,7 @@ class Defaults(BaseModel):
     bw_latency: str
     allowed_ports: str
     blocked_ports: str
+    subnet_pool: str = "10.231.0.0/16"   # per-session /28s are carved from this
     memory: str
     cpus: float
     pids: int

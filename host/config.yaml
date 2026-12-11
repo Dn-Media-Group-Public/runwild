@@ -52,6 +52,7 @@ defaults:
   bw_latency: 100ms
   allowed_ports: 80,443
   blocked_ports: ''
+  subnet_pool: 10.231.0.0/16
   memory: 2g
   cpus: 2.0
   pids: 512

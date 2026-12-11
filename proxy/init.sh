@@ -23,6 +23,7 @@ BW_LATENCY="${BW_LATENCY:-100ms}"
 # So a port in both lists is blocked.
 ALLOWED_PORTS="${ALLOWED_PORTS:-}"
 BLOCKED_PORTS="${BLOCKED_PORTS:-}"
+BLOCK_HOST_IPS="${BLOCK_HOST_IPS:-}"   # comma-separated host public IPv4 addresses to refuse
 
 # ---------------------------------------------------------------------------
 # IP forwarding — set via --sysctl at container start; verify here.
@@ -53,7 +54,9 @@ done
 deny_all() {
   echo "[proxy] ERROR: iptables setup failed — flushing all rules and applying deny-all FORWARD policy" >&2
   iptables -F FORWARD 2>/dev/null || true
+  iptables -F INPUT 2>/dev/null || true
   iptables -P FORWARD DROP
+  iptables -P INPUT DROP
   exit 1
 }
 
@@ -65,13 +68,25 @@ setup_iptables() {
   # Allow established/related return traffic
   iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 
-  # Block RFC-1918, loopback, link-local, CGNAT as destinations
-  iptables -A FORWARD -d 10.0.0.0/8      -j DROP
-  iptables -A FORWARD -d 172.16.0.0/12   -j DROP
-  iptables -A FORWARD -d 192.168.0.0/16  -j DROP
-  iptables -A FORWARD -d 127.0.0.0/8     -j DROP
-  iptables -A FORWARD -d 169.254.0.0/16  -j DROP
-  iptables -A FORWARD -d 100.64.0.0/10   -j DROP
+  # INPUT (traffic to the proxy itself): only DNS from the sandbox side
+  iptables -P INPUT DROP
+  iptables -A INPUT -i lo -j ACCEPT
+  iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  iptables -A INPUT -i "$INBOUND" -p udp --dport 53 -j ACCEPT
+  iptables -A INPUT -i "$INBOUND" -p tcp --dport 53 -j ACCEPT
+
+  # BLOCKED_DST: all non-public IPv4 space (the whole LAN, loopback, metadata, multicast, ...)
+  iptables -N BLOCKED_DST
+  for net in 0.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
+             192.0.0.0/24 192.0.2.0/24 198.51.100.0/24 203.0.113.0/24 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
+    iptables -A BLOCKED_DST -d "$net" -j DROP
+  done
+  # the host's own public addresses would loop back to host services via eth1
+  for ip in $(echo "$BLOCK_HOST_IPS" | tr ',' ' '); do
+    case "$ip" in *[!0-9.]*|'') echo "[proxy] invalid BLOCK_HOST_IPS entry: '$ip'" >&2; return 1 ;; esac
+    iptables -A BLOCKED_DST -d "$ip" -j DROP
+  done
+  iptables -A FORWARD -j BLOCKED_DST
 
   # Blacklist: drop explicitly blocked ports first
   if [ -n "$BLOCKED_PORTS" ]; then
@@ -100,6 +115,11 @@ setup_iptables() {
     iptables -A FORWARD -i "$INBOUND" -j DROP
   fi
 }
+
+# IPv6: none on the session network; keep it closed if it ever appears
+sysctl -qw net.ipv6.conf.all.disable_ipv6=1 2>/dev/null || true
+ip6tables -P FORWARD DROP 2>/dev/null || true
+ip6tables -P INPUT DROP 2>/dev/null || true
 
 set +e
 setup_iptables
@@ -136,6 +156,7 @@ no-resolv
 server=8.8.8.8
 server=8.8.4.4
 bogus-priv
+stop-dns-rebind
 port=53
 EOF
 

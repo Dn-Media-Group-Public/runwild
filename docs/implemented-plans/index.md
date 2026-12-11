@@ -10,3 +10,4 @@
 - [System prompt and config](system-prompt-and-config.md) — packaged `config.yaml` defaults, project-local override, preamble shows CLAUDE.md/AGENTS.md.
 - [New session](new-session.md) — `new()` and the human's N at the exit prompt: fresh kernel, transcript, config and preamble.
 - [Host-owned workspace files](host-uid-ownership.md) — tiered sandbox user (NFS / rootless / remap / bind), ownership probe and warning.
+- [Sandbox network isolation](sandbox-network-isolation.md) — bridge without host IP, proxy as only neighbour, full private-range block, NFS on loopback.

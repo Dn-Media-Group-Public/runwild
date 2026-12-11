@@ -27,12 +27,14 @@ what `git diff` / code review is for).
 
 ## What's protected
 
+See also: [Plan: Sandbox network isolation](../implemented-plans/sandbox-network-isolation.md)
+
 | Threat | Protected |
 |---|---|
 | Arbitrary shell access to the host | Yes — everything the model runs is inside the container |
 | Files outside `/workspace` | Yes — only `/workspace` is mounted |
 | `.git` writes/commits/push | Yes — `.git` is a read-only mount |
-| Reaching the host or LAN over the network | Yes — RFC-1918 and loopback blocked in the proxy's iptables |
+| Reaching the host or LAN over the network | Yes in `restricted`/`none` — the session bridge has no host IP (`inhibit_ipv4`), so the proxy is the sandbox's only neighbour; the proxy drops all non-public IPv4 space (RFC-1918, CGNAT, loopback, link-local, multicast, reserved) and the host's public addresses at session start (addresses acquired later are not covered); its `INPUT` only accepts DNS. **`unrestricted` can reach the host and LAN.** The NFS helper listens on `127.0.0.1` only |
 | Non-HTTP(S) protocols out | Yes — only TCP 80/443 are forwarded (`restricted`, the default) |
 | Network bandwidth abuse | Yes — `tc` shaping on the proxy |
 | Fork bombs / CPU exhaustion | Yes — `--pids-limit`, `--cpus` |
