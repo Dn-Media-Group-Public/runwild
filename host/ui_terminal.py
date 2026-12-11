@@ -106,7 +106,11 @@ class TerminalUI:
     def _lines(self):
         if self.mode in ("settings", "edit"):
             return self._settings_lines()
-        return render_items(self.chat.items)
+        out = render_items(self.chat.items)
+        a = self.chat.status()["asks"]
+        if a and self.mode == "idle" and "\n" in a[0]["prompt"]:      # all but the last line of the ask are history; the last is the input prompt
+            out = out + [("fg:ansiyellow", a[0]["prompt"].rsplit("\n", 1)[0] + "\n")]
+        return out
 
     def _history_text(self):
         return self._lines()
@@ -148,7 +152,7 @@ class TerminalUI:
         if m == "debug":
             return "ipdb> "
         if m == "idle":
-            return " ".join(s["asks"][0]["prompt"].split()) + "> " if s["asks"] else "(waiting on %s; Ctrl-C to interrupt) " % self.chat.state
+            return s["asks"][0]["prompt"].rsplit("\n", 1)[-1] + "> " if s["asks"] else "(waiting on %s; Ctrl-C to interrupt) " % self.chat.state
         return {"pause": "Interrupt immediately (I) / at end of turn (E) / run Python (P) / Debug (D)> ",
                 "pause_msg": "Message to the model (Shift+Enter/Ctrl-J for newline)> ",
                 "python_when": "Start Python immediately (I) / at end of turn (E)? ",

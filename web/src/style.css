@@ -8,7 +8,7 @@ body { margin: 0; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; backg
 .bar { height: 8px; background: #333 } .bar > div { height: 8px; background: #4a8 }
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0 }
 .history { flex: 1; overflow: auto; padding: 12px; white-space: pre-wrap; word-break: break-word }
-.stderr { color: #f77 } .tell { color: #6cf } .ask { color: #fd5 } .answer { color: #7d7 } .notice { color: #c9c; font-style: italic }
+.stderr { color: #f77 } .tell { color: #6cf } .ask { color: #fd5; white-space: pre-wrap } .answer { color: #7d7 } .notice { color: #c9c; font-style: italic }
 .grey, .grey * { color: #777 !important }
 hr.clear { border: 0; border-top: 1px solid #aaa; margin: 14px 0 }
 .cards { border-top: 1px solid #333; padding: 10px; max-height: 45vh; overflow: auto }
